@@ -4,13 +4,13 @@
 
 **Playwright-style browser automation for PHP: no Node.js, works in Swoole coroutines.**
 
-Native Playwright is a native PHP extension. It is written in PHP and compiled to C++17 with [TypePHP](https://github.com/swoole/typephp). It drives Chromium directly over the Chrome DevTools Protocol (CDP), with no intermediate process.
+Native Playwright is a native PHP extension. The browser process and the pipe are handled in C; the Playwright API is written in PHP and embedded inside the extension, the same way Swoole ships its library. It drives Chromium directly over the Chrome DevTools Protocol (CDP), with no intermediate process.
 
 - **Familiar API**: `Locator`, `getByRole`, auto-waiting, `route`, `expectPopup`… mirror Playwright, so existing code ports easily.
 - **No Node.js**: no driver process, just PHP and Chromium.
 - **Lightweight**: the driver uses about 19 MB, compared with about 145 MB for Playwright on Node. Total RAM is about 34% lower.
 - **Swoole support**: coroutines are detected automatically, so many pages can run concurrently on one worker without blocking the event loop.
-- **Requirements**: PHP 8.4 / 8.5 (NTS), Linux or macOS.
+- **Requirements**: PHP 8.1 – 8.5, NTS or ZTS, Linux or macOS. No other libraries.
 
 ---
 
@@ -53,18 +53,16 @@ Native Playwright is a native PHP extension. It is written in PHP and compiled t
 
 | Component | Version |
 |---|---|
-| PHP | 8.4 or 8.5, NTS build |
+| PHP | 8.1, 8.2, 8.3, 8.4 or 8.5; NTS or ZTS |
 | Chromium | `chrome-headless-shell` (recommended), Chromium or Google Chrome |
 | Swoole | 6.x (optional, only needed for coroutines) |
-| Build tools | C/C++ compiler (C++17), `phpize`, `libgmp-dev`, `libmpfr-dev` |
+| Build tools | C compiler and `phpize` (Debian/Ubuntu: `build-essential` and your PHP's `-dev` package) |
 
 ### Install with PIE (recommended)
 
 [PIE](https://github.com/php/pie) is the official PHP extension installer. It builds the extension for your exact PHP version and enables it in `php.ini`:
 
 ```bash
-# build dependencies (Debian/Ubuntu; use gmp-devel mpfr-devel on RHEL, "brew install gmp mpfr" on macOS)
-sudo apt-get install -y build-essential libgmp-dev libmpfr-dev
 
 pie install nguyenthuan2412/native-playwright
 ```
@@ -76,7 +74,6 @@ Then install Chrome: see [Installing Chrome](#installing-chrome).
 Each [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) ships a PECL package:
 
 ```bash
-sudo apt-get install -y build-essential libgmp-dev libmpfr-dev
 curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v0.1.0/native_playwright-0.1.0.tgz
 pecl install ./native_playwright-0.1.0.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
@@ -84,12 +81,12 @@ echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.
 
 ### Build from source
 
-The `ext/` directory is a standard phpize source tree. Building it does not require TypePHP:
+The `ext/` directory is a standard phpize source tree:
 
 ```bash
 cd ext
 phpize
-./configure            # --with-gmp-dir=PREFIX if GMP/MPFR live in a non-standard prefix
+./configure
 make -j"$(nproc)"
 sudo make install
 ```
@@ -100,7 +97,14 @@ Verify:
 php --ri native_playwright
 ```
 
-The extension statically embeds the PHPX runtime. At runtime it only needs the system `libgmp` and `libmpfr`.
+The extension depends only on PHP itself (the `json` and `spl` extensions, which are always present).
+
+### Configuration (php.ini)
+
+| Setting | Default | Description |
+|---|---|---|
+| `native_playwright.enable_library` | `1` | Load the embedded Playwright API (PHP). Leave it on |
+| `native_playwright.library_path` | empty | Load the PHP library from this directory instead of the embedded copy (for developing the library without rebuilding the extension) |
 
 ### Installing Chrome
 
@@ -116,7 +120,7 @@ This installs `/usr/lib/chromium/chromium-headless-shell`, which Native Playwrig
 
 ```dockerfile
 FROM php:8.5-cli
-RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell libgmp-dev libmpfr-dev
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell
 ```
 
 #### Option B: Chrome for Testing (Ubuntu, other Linux x86_64, macOS)
@@ -221,7 +225,7 @@ $browser->close();
 ```
 
 ```bash
-php -d extension=build/php8.5/native_playwright.so quickstart.php
+php quickstart.php
 ```
 
 ---
@@ -849,7 +853,7 @@ Every call is synchronous; there is no `await`. Under Swoole, waiting only suspe
 
 ## 7. Performance
 
-Measured with `make bench` and `make memory` in Docker (linux/arm64, Chromium 156, `chrome-headless-shell`). Both sides use the same Chromium binary.
+Measured with `bench/` in Docker (linux/arm64, Chromium 156, `chrome-headless-shell`) on v0.1.0, when the PHP part was compiled ahead of time; since v0.2.0 the PHP part is interpreted. Both sides use the same Chromium binary.
 
 | Metric | Native Playwright | Playwright (Node) |
 |---|---|---|
@@ -877,28 +881,31 @@ Measurements inside Docker on macOS are noisy; read them as relative. Rendering 
 ## 8. Architecture
 
 ```
-┌──────────────── PHP process ────────────────┐          ┌──────── Chromium ────────┐
-│  your code                                  │          │                          │
-│     │                                       │  pipe    │  browser ── renderer(s)  │
-│  native_playwright.so                                  │  fd 3/4  │                          │
-│   ├─ Playwright API (PHP → TypePHP)         │◄────────►│  CDP                     │
-│   ├─ Transport (blocking | Swoole)          │  JSON\0  │                          │
-│   └─ pipe.cc (spawn, poll, frame splitting) │          │  isolated world:         │
-└─────────────────────────────────────────────┘          │  selector engine         │
-                                                         └──────────────────────────┘
+┌──────────────────── PHP process ────────────────────┐        ┌──────── Chromium ────────┐
+│  your code                                          │        │                          │
+│     │                                               │  pipe  │  browser ── renderer(s)  │
+│  native_playwright.so                               │ fd 3/4 │                          │
+│   ├─ Playwright API (PHP, embedded, autoloaded)     │◄──────►│  CDP                     │
+│   ├─ Transport (blocking | Swoole)                  │ JSON\0 │                          │
+│   └─ pipe.c (spawn, poll, frame splitting)          │        │  isolated world:         │
+└─────────────────────────────────────────────────────┘        │  selector engine         │
+                                                               └──────────────────────────┘
 ```
 
 | Component | Role |
 |---|---|
-| [src/native/pipe.cc](src/native/pipe.cc) | About 200 lines of C++: `posix_spawn` Chromium, non-blocking pipe fds 3/4, `poll`, split frames on `\0` |
+| [ext/pipe.c](ext/pipe.c) | C: `posix_spawn` Chromium, non-blocking pipe fds 3/4, `poll`, split frames on `\0` (class `NativePlaywright\Native\Pipe`) |
+| [ext/native_playwright.c](ext/native_playwright.c) | Module, ini settings, and the autoloader that compiles the embedded PHP classes on first use |
+| [ext/library.h](ext/library.h) | The PHP sources of `src/NativePlaywright/`, embedded as strings (generated by `make library`) |
 | [src/NativePlaywright/Transport.php](src/NativePlaywright/Transport.php) | Matches responses to requests and dispatches events. Reentrant: a handler can issue new commands while another command is waiting |
-| [src/NativePlaywright/BlockingTransport.php](src/NativePlaywright/BlockingTransport.php) | CLI/FPM: waits with `poll()` in the C++ layer |
+| [src/NativePlaywright/BlockingTransport.php](src/NativePlaywright/BlockingTransport.php) | CLI/FPM: waits with `poll()` in the native Pipe |
 | [src/NativePlaywright/SwooleTransport.php](src/NativePlaywright/SwooleTransport.php) | One reader coroutine parks on the fd (`System::waitEvent`); calling coroutines park on a `Channel` |
 | [src/NativePlaywright/Injected.php](src/NativePlaywright/Injected.php) | Selector engine (CSS, text, XPath, ARIA role, label…) and actionability checks. Runs in an isolated world, invisible to the page |
 | Browser / Page / Locator… | Public API |
 
 - **Auto-attach** with `waitForDebuggerOnStart`: emulation, init scripts, routes and bindings are applied before the page runs its first line of JavaScript.
-- All PHP code is compiled to C++ by TypePHP. The PHP sources don't need to be deployed.
+- Only the classes you use are compiled (once per request under PHP-FPM, once per process under CLI and Swoole).
+- The C part uses the standard Zend API only, which is why one source tree builds on PHP 8.1 – 8.5, NTS and ZTS.
 
 ---
 
@@ -925,7 +932,7 @@ Note: Native Playwright **disables site isolation by default** to save RAM. If y
 | Symptom | Cause and fix |
 |---|---|
 | `Chromium not found` | Install Chrome and give its path: see [Installing Chrome](#installing-chrome) |
-| `configure: error: gmp.h not found` | Install `libgmp-dev libmpfr-dev` (or pass `--with-gmp-dir=PREFIX`) |
+| `Class "NativePlaywright\\Playwright" not found` | Make sure the extension is loaded (`php --ri native_playwright`) and `native_playwright.enable_library` is on |
 | The extension fails to load with an API version mismatch | Reinstall with PIE/PECL for the PHP binary you run (`pie install` uses the `php` on your PATH) |
 | Chromium exits immediately when running as root | Keep `chromiumSandbox => false` (the default) |
 | `strict mode violation` | The locator matches several elements; narrow it with `first()`, `nth()` or `filter()` |
@@ -939,41 +946,43 @@ Note: Native Playwright **disables site isolation by default** to save RAM. If y
 ## 11. Development
 
 ```bash
-make image PHP=8.5     # toolchain image (TypePHP + PHPX + Swoole + chrome-headless-shell)
-make dist              # regenerate ext/ (phpize tree for PECL/PIE) from src/
-make dist-test         # build ext/ with phpize and run the e2e suite
-make build PHP=8.5     # build/php8.5/native_playwright.so
-make test  PHP=8.5     # e2e tests: blocking + Swoole modes
-make all               # build + test on PHP 8.4 and 8.5
-make bench             # latency comparison with Playwright (Node)
-make memory            # RAM comparison with Playwright (Node)
-make shell             # shell inside the image
+make library           # embed src/NativePlaywright/*.php into ext/library.h
+make test TAG=8.1-zts  # build ext/ with phpize and run the e2e suite in an official php Docker image
+make matrix            # the same on PHP 8.1 – 8.5, NTS and ZTS
+make package           # regenerate ext/package.xml (PECL)
+make shell TAG=8.4-cli # shell inside a test image
+```
+
+While working on the PHP side you don't need to rebuild the extension: point it at the sources.
+
+```bash
+php -d native_playwright.library_path=$PWD/src/NativePlaywright your-script.php
 ```
 
 Layout:
 
 ```
-src/native/        C++ for syscalls + stub declarations for TypePHP
-ext/               generated phpize source tree (PECL/PIE build-path) - run `make dist`, do not edit
-tools/             make-dist.sh, config.m4 template, package.xml generator
-src/NativePlaywright/        the whole API (PHP, compiled by TypePHP)
-tests/e2e.php      end-to-end suite (35 scenarios, 2 local origins)
-tests/www/         HTML/PHP fixtures used by the tests
-bench/             latency and RAM benchmarks against Playwright (Node)
-examples/          basic example and a Swoole HTTP server
-project.yml        TypePHP configuration (mode: ext)
-Dockerfile         toolchain (ARG PHP_VERSION=8.4|8.5)
+ext/                     the extension (phpize tree, PECL/PIE build-path)
+  native_playwright.c    module, ini, autoloader for the embedded library
+  pipe.c                 browser process + CDP pipe
+  library.h              generated: embedded copy of src/NativePlaywright (make library)
+src/NativePlaywright/    the Playwright API, written in PHP
+tests/e2e.php            end-to-end suite (35 scenarios, 2 local origins)
+tests/www/               HTML/PHP fixtures used by the tests
+tools/                   gen-library.php, package-xml.php, test-matrix.sh
+Dockerfile.test          test image: official php image + chrome-headless-shell + Swoole
+bench/                   latency and RAM benchmarks against Playwright (Node)
+examples/                basic example and a Swoole HTTP server
 ```
 
 Contribution guidelines:
 
-- Write new logic in PHP under `src/NativePlaywright/`. Only add C++ when a syscall is needed.
-- Don't use another extension's constants in compiled code; use the numeric value with a comment.
+- Write new logic in PHP under `src/NativePlaywright/` (PHP 8.1 syntax). Only add C when a syscall is needed.
+- Run `make library` and commit `ext/library.h` together with changes to `src/` (CI checks that they match).
 - Every new feature needs a scenario in `tests/e2e.php` that passes in both modes (blocking and Swoole).
-- Run `make dist` and commit `ext/` together with changes to `src/`.
 
 ### Releasing
 
-1. Bump `version` in `project.yml`, then run `make dist` (this updates `ext/package.xml`).
-2. Commit, then tag: `git tag v0.1.0 && git push --tags`.
+1. Bump `PHP_NATIVE_PLAYWRIGHT_VERSION` in `ext/php_native_playwright.h`, then run `make package`.
+2. Commit, then tag: `git tag v0.2.0 && git push --tags`.
 3. The release workflow builds `native_playwright-<version>.tgz` (PECL) and attaches it to the GitHub release. Packagist picks up the tag for PIE.

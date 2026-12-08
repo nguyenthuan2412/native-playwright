@@ -4,13 +4,13 @@
 
 **Tự động hoá trình duyệt cho PHP với API của Playwright: không cần Node.js, chạy được trong Swoole coroutine.**
 
-Native Playwright là một PHP extension native. Mã nguồn viết bằng PHP và được [TypePHP](https://github.com/swoole/typephp) compile thành C++17. Extension điều khiển Chromium trực tiếp qua Chrome DevTools Protocol (CDP), không cần process trung gian nào.
+Native Playwright là một PHP extension native. Phần quản lý process trình duyệt và pipe viết bằng C; phần API Playwright viết bằng PHP và được nhúng sẵn trong extension, giống cách Swoole đóng gói thư viện của nó. Extension điều khiển Chromium trực tiếp qua Chrome DevTools Protocol (CDP), không cần process trung gian nào.
 
 - **API quen thuộc**: `Locator`, `getByRole`, auto-wait, `route`, `expectPopup`… giống Playwright, nên dễ chuyển code sang.
 - **Không Node.js**: không có process driver, chỉ còn PHP và Chromium.
 - **Nhẹ**: driver chiếm khoảng 19 MB, so với ~145 MB của Playwright Node. Tổng RAM ít hơn khoảng 34%.
 - **Hỗ trợ Swoole**: tự nhận biết coroutine, cho phép nhiều page chạy song song trên một worker mà không chặn event loop.
-- **Yêu cầu**: PHP 8.4 / 8.5 (NTS), Linux hoặc macOS.
+- **Yêu cầu**: PHP 8.1 – 8.5, NTS hoặc ZTS, Linux hoặc macOS. Không cần thư viện nào khác.
 
 ---
 
@@ -53,18 +53,16 @@ Native Playwright là một PHP extension native. Mã nguồn viết bằng PHP 
 
 | Thành phần | Phiên bản |
 |---|---|
-| PHP | 8.4 hoặc 8.5, bản NTS |
+| PHP | 8.1, 8.2, 8.3, 8.4 hoặc 8.5; NTS hoặc ZTS |
 | Chromium | `chrome-headless-shell` (khuyến nghị) hoặc Chromium / Google Chrome |
 | Swoole | 6.x (không bắt buộc, chỉ cần khi dùng coroutine) |
-| Công cụ build | Compiler C/C++ (C++17), `phpize`, `libgmp-dev`, `libmpfr-dev` |
+| Công cụ build | Compiler C và `phpize` (Debian/Ubuntu: `build-essential` và gói `-dev` của PHP) |
 
 ### Cài bằng PIE (khuyến nghị)
 
 [PIE](https://github.com/php/pie) là công cụ cài extension chính thức của PHP. Nó build extension đúng với phiên bản PHP đang dùng và tự bật trong `php.ini`:
 
 ```bash
-# thư viện cần để build (Debian/Ubuntu; RHEL dùng gmp-devel mpfr-devel, macOS dùng "brew install gmp mpfr")
-sudo apt-get install -y build-essential libgmp-dev libmpfr-dev
 
 pie install nguyenthuan2412/native-playwright
 ```
@@ -76,7 +74,6 @@ Sau đó cài Chrome: xem [Cài Chrome](#cài-chrome).
 Mỗi [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) đều kèm một gói PECL:
 
 ```bash
-sudo apt-get install -y build-essential libgmp-dev libmpfr-dev
 curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v0.1.0/native_playwright-0.1.0.tgz
 pecl install ./native_playwright-0.1.0.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
@@ -84,12 +81,12 @@ echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.
 
 ### Build từ source
 
-Thư mục `ext/` là một cây source phpize chuẩn. Build từ đây không cần TypePHP:
+Thư mục `ext/` là một cây source phpize chuẩn:
 
 ```bash
 cd ext
 phpize
-./configure            # thêm --with-gmp-dir=PREFIX nếu GMP/MPFR nằm ở prefix khác chuẩn
+./configure
 make -j"$(nproc)"
 sudo make install
 ```
@@ -100,7 +97,14 @@ Kiểm tra:
 php --ri native_playwright
 ```
 
-Extension đã nhúng tĩnh runtime PHPX. Khi chạy chỉ cần `libgmp` và `libmpfr` của hệ thống.
+Extension chỉ phụ thuộc vào chính PHP (hai extension `json` và `spl`, luôn có sẵn).
+
+### Cấu hình (php.ini)
+
+| Thiết lập | Mặc định | Ý nghĩa |
+|---|---|---|
+| `native_playwright.enable_library` | `1` | Nạp phần API Playwright (PHP) nhúng sẵn. Nên để bật |
+| `native_playwright.library_path` | trống | Nạp thư viện PHP từ thư mục này thay cho bản nhúng (dùng khi phát triển thư viện, không cần build lại extension) |
 
 ### Cài Chrome
 
@@ -116,7 +120,7 @@ Lệnh này cài `/usr/lib/chromium/chromium-headless-shell`. Native Playwright 
 
 ```dockerfile
 FROM php:8.5-cli
-RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell libgmp-dev libmpfr-dev
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell
 ```
 
 #### Cách B: Chrome for Testing (Ubuntu, Linux x86_64 khác, macOS)
@@ -221,7 +225,7 @@ $browser->close();
 ```
 
 ```bash
-php -d extension=build/php8.5/native_playwright.so quickstart.php
+php quickstart.php
 ```
 
 ---
@@ -849,7 +853,7 @@ Mọi lời gọi đều đồng bộ, không có `await`. Trong Swoole, việc 
 
 ## 7. Hiệu năng
 
-Đo bằng `make bench` và `make memory` trong Docker (linux/arm64, Chromium 156, `chrome-headless-shell`). Hai bên dùng cùng một binary Chromium.
+Đo bằng `bench/` trong Docker (linux/arm64, Chromium 156, `chrome-headless-shell`) trên bản v0.1.0, khi phần PHP còn được biên dịch trước; từ v0.2.0 phần PHP chạy thông dịch. Hai bên dùng cùng một binary Chromium.
 
 | Chỉ số | Native Playwright | Playwright (Node) |
 |---|---|---|
@@ -877,28 +881,31 @@ Số đo trong Docker trên macOS có dao động; nên đọc theo tương quan
 ## 8. Kiến trúc
 
 ```
-┌───────────── process PHP ─────────────┐          ┌──────── Chromium ────────┐
-│  code của bạn                         │          │                          │
-│     │                                 │  pipe    │  browser ── renderer(s)  │
-│  native_playwright.so                            │  fd 3/4  │                          │
-│   ├─ API Playwright (PHP → TypePHP)   │◄────────►│  CDP                     │
-│   ├─ Transport (blocking | Swoole)    │  JSON\0  │                          │
-│   └─ pipe.cc (spawn, poll, cắt frame) │          │  isolated world:         │
-└───────────────────────────────────────┘          │  selector engine         │
-                                                   └──────────────────────────┘
+┌──────────────────── process PHP ────────────────────┐        ┌──────── Chromium ────────┐
+│  code của bạn                                       │        │                          │
+│     │                                               │  pipe  │  browser ── renderer(s)  │
+│  native_playwright.so                               │ fd 3/4 │                          │
+│   ├─ API Playwright (PHP, nhúng sẵn, autoload)      │◄──────►│  CDP                     │
+│   ├─ Transport (blocking | Swoole)                  │ JSON\0 │                          │
+│   └─ pipe.c (spawn, poll, cắt frame)                │        │  isolated world:         │
+└─────────────────────────────────────────────────────┘        │  selector engine         │
+                                                               └──────────────────────────┘
 ```
 
 | Thành phần | Vai trò |
 |---|---|
-| [src/native/pipe.cc](src/native/pipe.cc) | Khoảng 200 dòng C++: `posix_spawn` Chromium, pipe fd 3/4 non-blocking, `poll`, cắt frame theo `\0` |
-| [src/NativePlaywright/Transport.php](src/NativePlaywright/Transport.php) | Ghép request với response, phát event. Reentrant: handler có thể gọi lệnh mới trong lúc một lệnh khác đang chờ |
-| [src/NativePlaywright/BlockingTransport.php](src/NativePlaywright/BlockingTransport.php) | CLI/FPM: chờ bằng `poll()` ở tầng C++ |
+| [ext/pipe.c](ext/pipe.c) | C: `posix_spawn` Chromium, pipe fd 3/4 non-blocking, `poll`, cắt frame theo `\0` (class `NativePlaywright\Native\Pipe`) |
+| [ext/native_playwright.c](ext/native_playwright.c) | Module, thiết lập ini, và autoloader compile các class PHP nhúng khi được dùng lần đầu |
+| [ext/library.h](ext/library.h) | Mã nguồn PHP của `src/NativePlaywright/`, nhúng dưới dạng chuỗi (sinh bằng `make library`) |
+| [src/NativePlaywright/Transport.php](src/NativePlaywright/Transport.php) | Ghép response với request, phát event. Reentrant: handler có thể gọi lệnh mới trong lúc một lệnh khác đang chờ |
+| [src/NativePlaywright/BlockingTransport.php](src/NativePlaywright/BlockingTransport.php) | CLI/FPM: chờ bằng `poll()` trong Pipe native |
 | [src/NativePlaywright/SwooleTransport.php](src/NativePlaywright/SwooleTransport.php) | Một coroutine đọc park trên fd (`System::waitEvent`); coroutine gọi lệnh park trên `Channel` |
 | [src/NativePlaywright/Injected.php](src/NativePlaywright/Injected.php) | Selector engine (CSS, text, XPath, ARIA role, label…) và kiểm tra actionability. Chạy trong isolated world nên trang web không nhìn thấy |
 | Browser / Page / Locator… | API công khai |
 
 - **Auto-attach** với `waitForDebuggerOnStart`: emulation, init script, route và binding được áp dụng trước khi trang chạy dòng JS đầu tiên.
-- Toàn bộ phần PHP được TypePHP biên dịch sang C++. Mã nguồn PHP không cần đi kèm khi triển khai.
+- Chỉ những class bạn dùng mới được compile (mỗi request một lần với PHP-FPM, mỗi process một lần với CLI và Swoole).
+- Phần C chỉ dùng Zend API chuẩn, nên một bộ source build được trên PHP 8.1 – 8.5, cả NTS lẫn ZTS.
 
 ---
 
@@ -925,7 +932,7 @@ Lưu ý: mặc định Native Playwright **tắt site isolation** để tiết k
 | Triệu chứng | Nguyên nhân và cách xử lý |
 |---|---|
 | `Chromium not found` | Cài Chrome và truyền đường dẫn: xem [Cài Chrome](#cài-chrome) |
-| `configure: error: gmp.h not found` | Cài `libgmp-dev libmpfr-dev` (hoặc truyền `--with-gmp-dir=PREFIX`) |
+| `Class "NativePlaywright\\Playwright" not found` | Kiểm tra extension đã được nạp (`php --ri native_playwright`) và `native_playwright.enable_library` đang bật |
 | Nạp extension báo sai phiên bản API | Cài lại bằng PIE/PECL cho đúng binary PHP đang chạy (`pie install` dùng `php` trong PATH) |
 | Chromium thoát ngay khi chạy bằng root | Giữ `chromiumSandbox => false` (mặc định) |
 | `strict mode violation` | Locator khớp nhiều phần tử; thu hẹp bằng `first()`, `nth()` hoặc `filter()` |
@@ -939,41 +946,43 @@ Lưu ý: mặc định Native Playwright **tắt site isolation** để tiết k
 ## 11. Phát triển
 
 ```bash
-make image PHP=8.5     # toolchain image (TypePHP + PHPX + Swoole + chrome-headless-shell)
-make dist              # sinh lại ext/ (cây phpize cho PECL/PIE) từ src/
-make dist-test         # build ext/ bằng phpize rồi chạy e2e
-make build PHP=8.5     # build/php8.5/native_playwright.so
-make test  PHP=8.5     # e2e: chế độ blocking + Swoole
-make all               # build + test cho PHP 8.4 và 8.5
-make bench             # so sánh latency với Playwright (Node)
-make memory            # so sánh RAM với Playwright (Node)
-make shell             # vào shell trong image
+make library           # nhúng src/NativePlaywright/*.php vào ext/library.h
+make test TAG=8.1-zts  # build ext/ bằng phpize rồi chạy e2e trong image Docker php chính thức
+make matrix            # như trên cho PHP 8.1 – 8.5, cả NTS lẫn ZTS
+make package           # sinh lại ext/package.xml (PECL)
+make shell TAG=8.4-cli # vào shell trong image test
+```
+
+Khi sửa phần PHP không cần build lại extension, chỉ cần trỏ tới thư mục source:
+
+```bash
+php -d native_playwright.library_path=$PWD/src/NativePlaywright your-script.php
 ```
 
 Cấu trúc thư mục:
 
 ```
-src/native/        mã C++ cho syscall + stub khai báo cho TypePHP
-ext/               cây source phpize được sinh ra (build-path cho PECL/PIE); chạy `make dist`, không sửa tay
-tools/             make-dist.sh, template config.m4, script sinh package.xml
-src/NativePlaywright/        toàn bộ API (PHP, được TypePHP compile)
-tests/e2e.php      bộ test end-to-end (35 kịch bản, 2 origin local)
-tests/www/         trang HTML/PHP dùng cho test
-bench/             benchmark latency và RAM so với Playwright (Node)
-examples/          ví dụ cơ bản và Swoole HTTP server
-project.yml        cấu hình TypePHP (mode: ext)
-Dockerfile         toolchain (ARG PHP_VERSION=8.4|8.5)
+ext/                     extension (cây phpize, build-path cho PECL/PIE)
+  native_playwright.c    module, ini, autoloader cho thư viện nhúng
+  pipe.c                 process trình duyệt + pipe CDP
+  library.h              sinh tự động: bản nhúng của src/NativePlaywright (make library)
+src/NativePlaywright/    API Playwright, viết bằng PHP
+tests/e2e.php            bộ test end-to-end (35 kịch bản, 2 origin local)
+tests/www/               trang HTML/PHP dùng cho test
+tools/                   gen-library.php, package-xml.php, test-matrix.sh
+Dockerfile.test          image test: image php chính thức + chrome-headless-shell + Swoole
+bench/                   benchmark latency và RAM so với Playwright (Node)
+examples/                ví dụ cơ bản và Swoole HTTP server
 ```
 
 Quy ước khi đóng góp:
 
-- Mọi logic mới viết bằng PHP trong `src/NativePlaywright/`. Chỉ thêm C++ khi cần syscall.
-- Không dùng hằng số của extension khác trong code sẽ được compile; dùng giá trị số kèm comment.
+- Viết logic mới bằng PHP trong `src/NativePlaywright/` (cú pháp PHP 8.1). Chỉ thêm C khi cần syscall.
+- Chạy `make library` và commit `ext/library.h` cùng với thay đổi trong `src/` (CI kiểm tra hai bên có khớp nhau).
 - Tính năng mới cần có kịch bản trong `tests/e2e.php`, và phải pass ở cả hai chế độ (blocking và Swoole).
-- Chạy `make dist` và commit `ext/` cùng với thay đổi trong `src/`.
 
 ### Phát hành
 
-1. Tăng `version` trong `project.yml`, rồi chạy `make dist` (lệnh này cập nhật `ext/package.xml`).
-2. Commit rồi gắn tag: `git tag v0.1.0 && git push --tags`.
+1. Tăng `PHP_NATIVE_PLAYWRIGHT_VERSION` trong `ext/php_native_playwright.h`, rồi chạy `make package`.
+2. Commit rồi gắn tag: `git tag v0.2.0 && git push --tags`.
 3. Workflow release sẽ build `native_playwright-<version>.tgz` (gói PECL) và đính kèm vào GitHub release. Packagist nhận tag mới để phục vụ PIE.
