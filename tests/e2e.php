@@ -694,6 +694,77 @@ function suite(): void
         $p->close();
     });
 
+
+    check('APIRequestContext: standalone client', function () {
+        $api = Playwright::request()->newContext(['baseURL' => BASE, 'extraHTTPHeaders' => ['X-Extra' => 'e']]);
+        $r = $api->get('/api/echo-request.php', ['params' => ['q' => 'x', 'flag' => true]]);
+        expect($r)->toBeOK();
+        $j = $r->json();
+        eq($j['method'], 'GET');
+        eq($j['query'], ['q' => 'x', 'flag' => 'true']);
+        eq($j['headers']['x-extra'], 'e');
+        eq($r->headers()['x-echo'], 'yes');
+        eq($api->post('/api/echo-request.php', ['data' => ['a' => 1]])->json()['body'], '{"a":1}');
+        eq($api->post('/api/echo-request.php', ['data' => ['a' => 1]])->json()['headers']['content-type'], 'application/json');
+        eq($api->post('/api/echo-request.php', ['form' => ['f' => 'v']])->json()['post'], ['f' => 'v']);
+        $m = $api->post('/api/echo-request.php', ['multipart' => ['field' => 'x', 'up' => ['name' => 'a.txt', 'mimeType' => 'text/plain', 'buffer' => 'hello']]])->json();
+        eq($m['post'], ['field' => 'x']);
+        eq($m['files']['up']['content'], 'hello');
+        eq($api->put('/api/echo-request.php')->json()['method'], 'PUT');
+        eq($api->delete('/api/echo-request.php')->json()['method'], 'DELETE');
+        eq($api->head('/api/echo-request.php')->text(), '');
+        eq($api->get('/api/redirect.php')->json()['query'], ['from' => 'redirect']);
+        eq($api->get('/api/redirect.php', ['maxRedirects' => 0])->status(), 302);
+        eq($api->post('/api/redirect.php?code=307', ['data' => 'keep'])->json()['body'], 'keep');
+        $api->get('/api/set-cookie.php');
+        eq($api->get('/api/echo-request.php')->json()['cookies'], ['api_cookie' => 'from-server']);
+        eq($api->storageState()['cookies'][0]['name'], 'api_cookie');
+        eq($api->get('/api/status.php?code=404')->ok(), false);
+        try {
+            $api->get('/api/status.php?code=500', ['failOnStatusCode' => true]);
+            throw new RuntimeException('no failure');
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), '500'));
+        }
+        $auth = Playwright::request()->newContext(['httpCredentials' => ['username' => 'u', 'password' => 'p']]);
+        eq($auth->get(BASE . '/auth.php')->text(), 'authed');
+        $api->dispose();
+        try {
+            $api->get('/api/echo-request.php');
+            throw new RuntimeException('disposed context still works');
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), 'disposed'));
+        }
+    });
+
+    check('APIRequestContext: context.request shares cookies', function () use ($browser) {
+        $c = $browser->newContext(['baseURL' => BASE]);
+        $p = $c->newPage();
+        $p->goto('/cookie.php');
+        eq($c->request()->get('/api/echo-request.php')->json()['cookies']['session'] ?? null, 'abc123');
+        $c->request()->get('/api/set-cookie.php');
+        $names = array_column($c->cookies(), 'name');
+        ok(in_array('api_cookie', $names, true), json_encode($names));
+        $p->goto('/api/echo-request.php');
+        eq(json_decode($p->locator('body')->textContent(), true)['cookies']['api_cookie'] ?? null, 'from-server');
+        $c->close();
+    });
+
+    check('route.fetch modifies a real response', function () use ($browser) {
+        $p = $browser->newPage(['baseURL' => BASE]);
+        $p->route('**/api/data.json', function (Route $route) {
+            $resp = $route->fetch();
+            $j = $resp->json();
+            $j['patched'] = true;
+            $route->fulfill(['response' => $resp, 'json' => $j]);
+        });
+        $p->goto('/second.html');
+        eq($p->evaluate('async () => (await fetch("/api/data.json")).json()'), ['items' => [1, 2, 3], 'patched' => true]);
+        $p->route('**/api/set-cookie.php', fn(Route $r) => $r->fulfill(['response' => $r->fetch(), 'status' => 201]));
+        eq($p->evaluate('async () => { const r = await fetch("/api/set-cookie.php"); return [r.status, await r.text()]; }'), [201, 'ok']);
+        $p->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

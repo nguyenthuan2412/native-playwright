@@ -30,9 +30,9 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 2 — HTTP
 
-- [ ] `APIRequest` (`Playwright::request()->newContext()`), `APIRequestContext` (`fetch`, `get`, `post`, `put`,
+- [x] `APIRequest` (`Playwright::request()->newContext()`), `APIRequestContext` (`fetch`, `get`, `post`, `put`,
       `patch`, `delete`, `head`, `storageState`, `dispose`), `APIResponse`; `BrowserContext::request()` sharing cookies
-- [ ] `Route::fetch()`, `Route::fulfill(['response' => ...])`
+- [x] `Route::fetch()`, `Route::fulfill(['response' => ...])`
 
 ## Milestone 3 — targets
 

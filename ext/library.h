@@ -12,6 +12,441 @@ static const char np_src_0[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
+    "/** Playwright::request(): factory for standalone HTTP clients. */\n"
+    "final class APIRequest\n"
+    "{\n"
+    "    /** See APIRequestContext::__construct() for options. */\n"
+    "    public function newContext(array $options = []): APIRequestContext\n"
+    "    {\n"
+    "        return new APIRequestContext($options);\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_1[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/**\n"
+    " * HTTP client with Playwright's APIRequestContext API.\n"
+    " * Standalone (Playwright::request()->newContext()) it keeps its own cookie jar; from $context->request() it\n"
+    " * shares cookies with the browser context in both directions.\n"
+    " * Uses PHP's own stream wrapper (no ext-curl needed). Under Swoole, enable runtime hooks to make calls non-blocking.\n"
+    " */\n"
+    "final class APIRequestContext\n"
+    "{\n"
+    "    private \077CookieJar $jar = null;\n"
+    "    private bool $disposed = false;\n"
+    "\n"
+    "    /**\n"
+    "     * options: baseURL, extraHTTPHeaders, httpCredentials (['username','password','origin','send' => 'unauthorized'|'always']),\n"
+    "     *          ignoreHTTPSErrors, proxy (['server','username','password']), timeout (ms, default 30000), userAgent,\n"
+    "     *          storageState (array|path), maxRedirects (default 20), failOnStatusCode\n"
+    "     */\n"
+    "    public function __construct(private array $options = [], private \077BrowserContext $browserContext = null)\n"
+    "    {\n"
+    "        if ($browserContext === null) {\n"
+    "            $state = $options['storageState'] \077\077 null;\n"
+    "            if (is_string($state)) {\n"
+    "                $state = json_decode((string)file_get_contents($state), true);\n"
+    "            }\n"
+    "            $this->jar = new CookieJar((array)($state['cookies'] \077\077 []));\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** options: params, headers, data, form, multipart, timeout, failOnStatusCode, ignoreHTTPSErrors, maxRedirects, maxRetries */\n"
+    "    public function get(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'GET'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    public function head(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'HEAD'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    public function post(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'POST'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    public function put(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'PUT'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    public function patch(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'PATCH'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    public function delete(string $url, array $options = []): APIResponse\n"
+    "    {\n"
+    "        return $this->fetch($url, ['method' => 'DELETE'] + $options);\n"
+    "    }\n"
+    "\n"
+    "    /**\n"
+    "     * @param string|Request $urlOrRequest\n"
+    "     * options: method, params (array|string), headers, data (string|array -> JSON), form (array), multipart (array; files as\n"
+    "     *          ['name'=>, 'mimeType'=>, 'buffer'=>]), timeout (ms), failOnStatusCode, ignoreHTTPSErrors, maxRedirects, maxRetries\n"
+    "     */\n"
+    "    public function fetch(string|Request $urlOrRequest, array $options = []): APIResponse\n"
+    "    {\n"
+    "        if ($this->disposed) {\n"
+    "            throw new Exception('apiRequestContext.fetch: Request context disposed.');\n"
+    "        }\n"
+    "        $o = $this->options;\n"
+    "        if ($urlOrRequest instanceof Request) {\n"
+    "            $url = $urlOrRequest->url();\n"
+    "            $options += ['method' => $urlOrRequest->method(), 'headers' => $urlOrRequest->headers()];\n"
+    "            if (!isset($options['data']) && $urlOrRequest->postData() !== null) {\n"
+    "                $options['data'] = $urlOrRequest->postData();\n"
+    "            }\n"
+    "        } else {\n"
+    "            $url = Util::resolveUrl((string)($o['baseURL'] \077\077 ''), $urlOrRequest);\n"
+    "        }\n"
+    "        $method = strtoupper((string)($options['method'] \077\077 'GET'));\n"
+    "        if (isset($options['params'])) {\n"
+    "            $q = is_array($options['params']) \077 http_build_query(array_map(static fn($v) => is_bool($v) \077 ($v \077 'true' : 'false') : $v, $options['params'])) : ltrim((string)$options['params'], '\077');\n"
+    "            if ($q !== '') {\n"
+    "                $url .= (str_contains($url, '\077') \077 '&' : '\077') . $q;\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        $headers = ['user-agent' => (string)($o['userAgent'] \077\077 ($this->browserContext\077->browser()->defaultUserAgent() \077: 'NativePlaywright/' . phpversion('native_playwright'))),\n"
+    "            'accept' => '*/*', 'accept-encoding' => 'gzip, deflate'];\n"
+    "        foreach ((array)($o['extraHTTPHeaders'] \077\077 []) as $k => $v) {\n"
+    "            $headers[strtolower((string)$k)] = (string)$v;\n"
+    "        }\n"
+    "        foreach ((array)($options['headers'] \077\077 []) as $k => $v) {\n"
+    "            $headers[strtolower((string)$k)] = (string)$v;\n"
+    "        }\n"
+    "        [$body, $contentType] = self::encodeBody($options);\n"
+    "        if ($contentType !== '' && !isset($headers['content-type'])) {\n"
+    "            $headers['content-type'] = $contentType;\n"
+    "        }\n"
+    "        $cred = isset($o['httpCredentials']) \077 (array)$o['httpCredentials'] : null;\n"
+    "        if ($cred !== null && ($cred['send'] \077\077 'unauthorized') === 'always' && self::credentialsApply($cred, $url)) {\n"
+    "            $headers['authorization'] = 'Basic ' . base64_encode($cred['username'] . ':' . $cred['password']);\n"
+    "        }\n"
+    "\n"
+    "        $timeout = (float)($options['timeout'] \077\077 $o['timeout'] \077\077 30000) / 1000;\n"
+    "        $maxRedirects = (int)($options['maxRedirects'] \077\077 $o['maxRedirects'] \077\077 20);\n"
+    "        $ignoreTls = (bool)($options['ignoreHTTPSErrors'] \077\077 $o['ignoreHTTPSErrors'] \077\077 false);\n"
+    "        $maxRetries = (int)($options['maxRetries'] \077\077 0);\n"
+    "\n"
+    "        $redirects = 0;\n"
+    "        $authRetried = false;\n"
+    "        while (true) {\n"
+    "            $resp = null;\n"
+    "            for ($attempt = 0; ; $attempt++) {\n"
+    "                try {\n"
+    "                    $resp = $this->send($method, $url, $headers, $body, $timeout, $ignoreTls);\n"
+    "                    break;\n"
+    "                } catch (Exception $e) {\n"
+    "                    if ($attempt >= $maxRetries || !str_contains($e->getMessage(), 'reset')) {\n"
+    "                        throw $e;\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "            [$status, $statusText, $respHeaders, $respBody] = $resp;\n"
+    "            $this->storeCookies($respHeaders, $url);\n"
+    "            if ($status === 401 && $cred !== null && !$authRetried && !isset($headers['authorization']) && self::credentialsApply($cred, $url)) {\n"
+    "                $authRetried = true;\n"
+    "                $headers['authorization'] = 'Basic ' . base64_encode($cred['username'] . ':' . $cred['password']);\n"
+    "                continue;\n"
+    "            }\n"
+    "            $location = '';\n"
+    "            foreach ($respHeaders as $h) {\n"
+    "                if (strcasecmp($h['name'], 'location') === 0) {\n"
+    "                    $location = $h['value'];\n"
+    "                }\n"
+    "            }\n"
+    "            if (in_array($status, [301, 302, 303, 307, 308], true) && $location !== '' && $maxRedirects > 0) {\n"
+    "                if (++$redirects > $maxRedirects) {\n"
+    "                    throw new Exception('apiRequestContext.fetch: Max redirect count exceeded');\n"
+    "                }\n"
+    "                $url = Util::resolveUrl($url, $location);\n"
+    "                if ($status === 303 || (($status === 301 || $status === 302) && $method === 'POST')) {\n"
+    "                    $method = 'GET';\n"
+    "                    $body = '';\n"
+    "                    unset($headers['content-type'], $headers['content-length']);\n"
+    "                }\n"
+    "                continue;\n"
+    "            }\n"
+    "            $response = new APIResponse($url, $status, $statusText, $respHeaders, $method === 'HEAD' \077 '' : $respBody);\n"
+    "            if (($options['failOnStatusCode'] \077\077 $o['failOnStatusCode'] \077\077 false) && !$response->ok()) {\n"
+    "                throw new Exception(\"apiRequestContext.fetch: $status $statusText\");\n"
+    "            }\n"
+    "            return $response;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    private static function credentialsApply(array $cred, string $url): bool\n"
+    "    {\n"
+    "        if (empty($cred['origin'])) {\n"
+    "            return true;\n"
+    "        }\n"
+    "        $p = parse_url($url);\n"
+    "        $origin = ($p['scheme'] \077\077 '') . '://' . ($p['host'] \077\077 '') . (isset($p['port']) \077 ':' . $p['port'] : '');\n"
+    "        return strcasecmp(rtrim((string)$cred['origin'], '/'), $origin) === 0;\n"
+    "    }\n"
+    "\n"
+    "    /** @return array{0:string,1:string} body, content-type */\n"
+    "    private static function encodeBody(array $options): array\n"
+    "    {\n"
+    "        if (isset($options['multipart'])) {\n"
+    "            $boundary = '----NativePlaywright' . bin2hex(random_bytes(8));\n"
+    "            $out = '';\n"
+    "            foreach ((array)$options['multipart'] as $name => $v) {\n"
+    "                $out .= \"--$boundary\\r\\n\";\n"
+    "                if (is_array($v) && (isset($v['buffer']) || isset($v['name']))) {\n"
+    "                    $fname = str_replace('\"', '%22', (string)($v['name'] \077\077 'file'));\n"
+    "                    $out .= \"Content-Disposition: form-data; name=\\\"$name\\\"; filename=\\\"$fname\\\"\\r\\n\"\n"
+    "                        . 'Content-Type: ' . (string)($v['mimeType'] \077\077 'application/octet-stream') . \"\\r\\n\\r\\n\"\n"
+    "                        . (string)($v['buffer'] \077\077 '') . \"\\r\\n\";\n"
+    "                } else {\n"
+    "                    $out .= \"Content-Disposition: form-data; name=\\\"$name\\\"\\r\\n\\r\\n\" . (string)$v . \"\\r\\n\";\n"
+    "                }\n"
+    "            }\n"
+    "            return [$out . \"--$boundary--\\r\\n\", \"multipart/form-data; boundary=$boundary\"];\n"
+    "        }\n"
+    "        if (isset($options['form'])) {\n"
+    "            return [http_build_query((array)$options['form']), 'application/x-www-form-urlencoded'];\n"
+    "        }\n"
+    "        if (array_key_exists('data', $options) && $options['data'] !== null) {\n"
+    "            $d = $options['data'];\n"
+    "            if (is_string($d)) {\n"
+    "                return [$d, json_decode($d) !== null || $d === 'null' \077 'application/json' : 'text/plain'];\n"
+    "            }\n"
+    "            return [(string)json_encode($d, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'application/json'];\n"
+    "        }\n"
+    "        return ['', ''];\n"
+    "    }\n"
+    "\n"
+    "    /** @return array{0:int,1:string,2:list<array{name:string,value:string}>,3:string} */\n"
+    "    private function send(string $method, string $url, array $headers, string $body, float $timeout, bool $ignoreTls): array\n"
+    "    {\n"
+    "        $cookies = $this->cookiesFor($url);\n"
+    "        if ($cookies !== []) {\n"
+    "            $headers['cookie'] = implode('; ', array_map(static fn(array $c): string => $c['name'] . '=' . $c['value'], $cookies));\n"
+    "        }\n"
+    "        $headers['connection'] = 'close';\n"
+    "        if ($body !== '') {\n"
+    "            $headers['content-length'] = (string)strlen($body);\n"
+    "        }\n"
+    "        $lines = [];\n"
+    "        foreach ($headers as $k => $v) {\n"
+    "            $lines[] = $k . ': ' . $v;\n"
+    "        }\n"
+    "        $http = [\n"
+    "            'method' => $method, 'header' => implode(\"\\r\\n\", $lines), 'content' => $body, 'ignore_errors' => true,\n"
+    "            'follow_location' => 0, 'timeout' => $timeout > 0 \077 $timeout : 3600, 'protocol_version' => 1.1,\n"
+    "        ];\n"
+    "        $proxy = $this->options['proxy'] \077\077 null;\n"
+    "        if (is_array($proxy) && isset($proxy['server'])) {\n"
+    "            $http['proxy'] = 'tcp://' . preg_replace('#^[a-z]+://#i', '', (string)$proxy['server']);\n"
+    "            $http['request_fulluri'] = true;\n"
+    "            if (isset($proxy['username'])) {\n"
+    "                $http['header'] .= \"\\r\\nproxy-authorization: Basic \" . base64_encode($proxy['username'] . ':' . ($proxy['password'] \077\077 ''));\n"
+    "            }\n"
+    "        }\n"
+    "        $ctx = stream_context_create([\n"
+    "            'http' => $http,\n"
+    "            'ssl' => ['verify_peer' => !$ignoreTls, 'verify_peer_name' => !$ignoreTls, 'allow_self_signed' => $ignoreTls],\n"
+    "        ]);\n"
+    "        $fp = @fopen($url, 'rb', false, $ctx);\n"
+    "        if ($fp === false) {\n"
+    "            $err = error_get_last();\n"
+    "            throw new Exception('apiRequestContext.fetch: ' . preg_replace('/^fopen\\([^)]*\\): /', '', (string)($err['message'] \077\077 'request failed')) . \" ($url)\");\n"
+    "        }\n"
+    "        $meta = stream_get_meta_data($fp);\n"
+    "        $raw = stream_get_contents($fp);\n"
+    "        fclose($fp);\n"
+    "        $status = 0;\n"
+    "        $statusText = '';\n"
+    "        $out = [];\n"
+    "        foreach ((array)($meta['wrapper_data'] \077\077 []) as $line) {\n"
+    "            $line = (string)$line;\n"
+    "            if (preg_match('#^HTTP/\\S+\\s+(\\d+)\\s*(.*)$#', $line, $m) === 1) {\n"
+    "                $status = (int)$m[1];\n"
+    "                $statusText = trim($m[2]);\n"
+    "                $out = [];\n"
+    "                continue;\n"
+    "            }\n"
+    "            $kv = explode(':', $line, 2);\n"
+    "            if (count($kv) === 2) {\n"
+    "                $out[] = ['name' => trim($kv[0]), 'value' => trim($kv[1])];\n"
+    "            }\n"
+    "        }\n"
+    "        $data = (string)$raw;\n"
+    "        foreach ($out as $h) {\n"
+    "            if (strcasecmp($h['name'], 'content-encoding') === 0) {\n"
+    "                $enc = strtolower($h['value']);\n"
+    "                if (($enc === 'gzip' || $enc === 'x-gzip') && str_starts_with($data, \"\\x1f\\x8b\")) {\n"
+    "                    $dec = @gzdecode($data);\n"
+    "                    $data = $dec !== false \077 $dec : $data;\n"
+    "                } elseif ($enc === 'deflate' && $data !== '') {\n"
+    "                    $dec = @gzuncompress($data);\n"
+    "                    if ($dec === false) {\n"
+    "                        $dec = @gzinflate($data);\n"
+    "                    }\n"
+    "                    $data = $dec !== false \077 $dec : $data;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        return [$status, $statusText, $out, $data];\n"
+    "    }\n"
+    "\n"
+    "    private function cookiesFor(string $url): array\n"
+    "    {\n"
+    "        if ($this->jar !== null) {\n"
+    "            return $this->jar->forUrl($url);\n"
+    "        }\n"
+    "        return $this->browserContext !== null \077 $this->browserContext->cookies($url) : [];\n"
+    "    }\n"
+    "\n"
+    "    /** @param list<array{name:string,value:string}> $headers */\n"
+    "    private function storeCookies(array $headers, string $url): void\n"
+    "    {\n"
+    "        $add = [];\n"
+    "        foreach ($headers as $h) {\n"
+    "            if (strcasecmp($h['name'], 'set-cookie') !== 0) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $c = CookieJar::parseSetCookie($h['value'], $url);\n"
+    "            if ($c === null) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            if ($this->jar !== null) {\n"
+    "                $this->jar->set($c);\n"
+    "                continue;\n"
+    "            }\n"
+    "            $p = parse_url($url);\n"
+    "            $bc = ['name' => $c['name'], 'value' => $c['value'], 'path' => $c['path'], 'httpOnly' => $c['httpOnly'], 'secure' => $c['secure'], 'sameSite' => $c['sameSite']];\n"
+    "            if (str_starts_with($c['domain'], '.')) {\n"
+    "                $bc['domain'] = $c['domain'];\n"
+    "            } else {\n"
+    "                $bc['url'] = ($p['scheme'] \077\077 'http') . '://' . ($p['host'] \077\077 '') . (isset($p['port']) \077 ':' . $p['port'] : '') . $c['path'];\n"
+    "                unset($bc['path']);\n"
+    "            }\n"
+    "            if ($c['expires'] !== -1) {\n"
+    "                $bc['expires'] = $c['expires'];\n"
+    "            }\n"
+    "            $add[] = $bc;\n"
+    "        }\n"
+    "        if ($add !== [] && $this->browserContext !== null) {\n"
+    "            $this->browserContext->addCookies($add);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** options: path. Returns ['cookies' => [...], 'origins' => [...]] */\n"
+    "    public function storageState(array $options = []): array\n"
+    "    {\n"
+    "        $state = $this->browserContext !== null\n"
+    "            \077 $this->browserContext->storageState()\n"
+    "            : ['cookies' => $this->jar\077->all() \077\077 [], 'origins' => []];\n"
+    "        if (isset($options['path'])) {\n"
+    "            file_put_contents((string)$options['path'], json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));\n"
+    "        }\n"
+    "        return $state;\n"
+    "    }\n"
+    "\n"
+    "    public function dispose(): void\n"
+    "    {\n"
+    "        $this->disposed = true;\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_2[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** Response of an APIRequestContext call. */\n"
+    "final class APIResponse\n"
+    "{\n"
+    "    private bool $disposed = false;\n"
+    "\n"
+    "    /** @param list<array{name:string,value:string}> $headers */\n"
+    "    public function __construct(\n"
+    "        private string $url,\n"
+    "        private int $status,\n"
+    "        private string $statusText,\n"
+    "        private array $headers,\n"
+    "        private \077string $body,\n"
+    "    ) {\n"
+    "    }\n"
+    "\n"
+    "    public function url(): string\n"
+    "    {\n"
+    "        return $this->url;\n"
+    "    }\n"
+    "\n"
+    "    public function status(): int\n"
+    "    {\n"
+    "        return $this->status;\n"
+    "    }\n"
+    "\n"
+    "    public function statusText(): string\n"
+    "    {\n"
+    "        return $this->statusText;\n"
+    "    }\n"
+    "\n"
+    "    public function ok(): bool\n"
+    "    {\n"
+    "        return $this->status >= 200 && $this->status <= 299;\n"
+    "    }\n"
+    "\n"
+    "    /** Lower-cased names; repeated headers joined with \", \" (set-cookie with \"\\n\"). */\n"
+    "    public function headers(): array\n"
+    "    {\n"
+    "        $out = [];\n"
+    "        foreach ($this->headers as $h) {\n"
+    "            $k = strtolower($h['name']);\n"
+    "            $sep = $k === 'set-cookie' \077 \"\\n\" : ', ';\n"
+    "            $out[$k] = isset($out[$k]) \077 $out[$k] . $sep . $h['value'] : $h['value'];\n"
+    "        }\n"
+    "        return $out;\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<array{name:string,value:string}> */\n"
+    "    public function headersArray(): array\n"
+    "    {\n"
+    "        return $this->headers;\n"
+    "    }\n"
+    "\n"
+    "    public function body(): string\n"
+    "    {\n"
+    "        if ($this->disposed || $this->body === null) {\n"
+    "            throw new Exception('Response has been disposed');\n"
+    "        }\n"
+    "        return $this->body;\n"
+    "    }\n"
+    "\n"
+    "    public function text(): string\n"
+    "    {\n"
+    "        return $this->body();\n"
+    "    }\n"
+    "\n"
+    "    public function json(): mixed\n"
+    "    {\n"
+    "        return json_decode($this->body(), true, 512, JSON_THROW_ON_ERROR);\n"
+    "    }\n"
+    "\n"
+    "    /** Free the body. */\n"
+    "    public function dispose(): void\n"
+    "    {\n"
+    "        $this->disposed = true;\n"
+    "        $this->body = null;\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_3[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
     "/** expect(Response|APIResponse) matchers. */\n"
     "final class APIResponseAssertions extends Assertions\n"
     "{\n"
@@ -30,7 +465,7 @@ static const char np_src_0[] =
     "}\n"
     "\n";
 
-static const char np_src_1[] =
+static const char np_src_4[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -110,7 +545,7 @@ static const char np_src_1[] =
     "}\n"
     "\n";
 
-static const char np_src_2[] =
+static const char np_src_5[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -196,7 +631,7 @@ static const char np_src_2[] =
     "}\n"
     "\n";
 
-static const char np_src_3[] =
+static const char np_src_6[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -516,7 +951,7 @@ static const char np_src_3[] =
     "}\n"
     "\n";
 
-static const char np_src_4[] =
+static const char np_src_7[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -652,6 +1087,22 @@ static const char np_src_4[] =
     "    public function emitFromPage(string $event, mixed $arg): void\n"
     "    {\n"
     "        $this->emit($event, $arg);\n"
+    "    }\n"
+    "\n"
+    "    private \077APIRequestContext $request = null;\n"
+    "\n"
+    "    /** HTTP client that shares cookies with this context (Playwright's context.request). */\n"
+    "    public function request(): APIRequestContext\n"
+    "    {\n"
+    "        if ($this->request === null) {\n"
+    "            $o = $this->options;\n"
+    "            $opts = array_intersect_key($o, array_flip(['baseURL', 'extraHTTPHeaders', 'httpCredentials', 'ignoreHTTPSErrors', 'userAgent']));\n"
+    "            if (isset($o['proxy'])) {\n"
+    "                $opts['proxy'] = $o['proxy'];\n"
+    "            }\n"
+    "            $this->request = new APIRequestContext($opts, $this);\n"
+    "        }\n"
+    "        return $this->request;\n"
     "    }\n"
     "\n"
     "    // ------------------------------------------------------------ pages\n"
@@ -1058,7 +1509,7 @@ static const char np_src_4[] =
     "}\n"
     "\n";
 
-static const char np_src_5[] =
+static const char np_src_8[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1254,7 +1705,7 @@ static const char np_src_5[] =
     "}\n"
     "\n";
 
-static const char np_src_6[] =
+static const char np_src_9[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1296,7 +1747,7 @@ static const char np_src_6[] =
     "}\n"
     "\n";
 
-static const char np_src_7[] =
+static const char np_src_10[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1383,7 +1834,7 @@ static const char np_src_7[] =
     "}\n"
     "\n";
 
-static const char np_src_8[] =
+static const char np_src_11[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1428,7 +1879,132 @@ static const char np_src_8[] =
     "}\n"
     "\n";
 
-static const char np_src_9[] =
+static const char np_src_12[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** In-memory cookie store for a standalone APIRequestContext (same cookie shape as BrowserContext::cookies()). */\n"
+    "final class CookieJar\n"
+    "{\n"
+    "    /** @var list<array> */\n"
+    "    private array $cookies = [];\n"
+    "\n"
+    "    public function __construct(array $cookies = [])\n"
+    "    {\n"
+    "        foreach ($cookies as $c) {\n"
+    "            $this->set((array)$c);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    public function set(array $c): void\n"
+    "    {\n"
+    "        $c += ['path' => '/', 'expires' => -1, 'httpOnly' => false, 'secure' => false, 'sameSite' => 'Lax'];\n"
+    "        $this->cookies = array_values(array_filter($this->cookies, static fn(array $x): bool =>\n"
+    "            !($x['name'] === $c['name'] && strcasecmp($x['domain'], $c['domain']) === 0 && $x['path'] === $c['path'])));\n"
+    "        if ($c['expires'] === -1 || $c['expires'] > time()) {\n"
+    "            $this->cookies[] = $c;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<array> */\n"
+    "    public function all(): array\n"
+    "    {\n"
+    "        $now = time();\n"
+    "        $this->cookies = array_values(array_filter($this->cookies, static fn(array $c): bool => $c['expires'] === -1 || $c['expires'] > $now));\n"
+    "        return $this->cookies;\n"
+    "    }\n"
+    "\n"
+    "    /** Cookies to send to $url (RFC 6265 domain/path/secure matching). */\n"
+    "    public function forUrl(string $url): array\n"
+    "    {\n"
+    "        return array_values(array_filter($this->all(), static fn(array $c): bool => self::matches($c, $url)));\n"
+    "    }\n"
+    "\n"
+    "    public static function matches(array $c, string $url): bool\n"
+    "    {\n"
+    "        $p = parse_url($url);\n"
+    "        if (!is_array($p) || !isset($p['host'])) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        $host = strtolower((string)$p['host']);\n"
+    "        $domain = strtolower(ltrim((string)$c['domain'], '.'));\n"
+    "        $hostOnly = !str_starts_with((string)$c['domain'], '.');\n"
+    "        if ($host !== $domain && ($hostOnly || !str_ends_with($host, '.' . $domain))) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        $path = (string)($p['path'] \077\077 '/');\n"
+    "        $cp = (string)$c['path'];\n"
+    "        if ($path !== $cp && !str_starts_with($path, rtrim($cp, '/') . '/')) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        if (!empty($c['secure']) && ($p['scheme'] \077\077 '') !== 'https' && !in_array($host, ['localhost', '127.0.0.1'], true)) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        return true;\n"
+    "    }\n"
+    "\n"
+    "    /** Parse one Set-Cookie header received from $url. */\n"
+    "    public static function parseSetCookie(string $header, string $url): \077array\n"
+    "    {\n"
+    "        $parts = explode(';', $header);\n"
+    "        $nv = explode('=', (string)array_shift($parts), 2);\n"
+    "        if (count($nv) < 2 || trim($nv[0]) === '') {\n"
+    "            return null;\n"
+    "        }\n"
+    "        $u = parse_url($url);\n"
+    "        $host = strtolower((string)($u['host'] \077\077 ''));\n"
+    "        $path = (string)($u['path'] \077\077 '/');\n"
+    "        $c = [\n"
+    "            'name' => trim($nv[0]),\n"
+    "            'value' => trim($nv[1]),\n"
+    "            'domain' => $host,\n"
+    "            'path' => substr($path, 0, (int)strrpos($path, '/')) \077: '/',\n"
+    "            'expires' => -1,\n"
+    "            'httpOnly' => false,\n"
+    "            'secure' => false,\n"
+    "            'sameSite' => 'Lax',\n"
+    "        ];\n"
+    "        foreach ($parts as $attr) {\n"
+    "            $kv = explode('=', trim($attr), 2);\n"
+    "            $k = strtolower(trim($kv[0]));\n"
+    "            $v = trim($kv[1] \077\077 '');\n"
+    "            switch ($k) {\n"
+    "                case 'domain':\n"
+    "                    if ($v !== '') {\n"
+    "                        $c['domain'] = '.' . ltrim(strtolower($v), '.');\n"
+    "                    }\n"
+    "                    break;\n"
+    "                case 'path':\n"
+    "                    if ($v !== '' && $v[0] === '/') {\n"
+    "                        $c['path'] = $v;\n"
+    "                    }\n"
+    "                    break;\n"
+    "                case 'expires':\n"
+    "                    $t = strtotime($v);\n"
+    "                    if ($t !== false && $c['expires'] === -1) {\n"
+    "                        $c['expires'] = $t;\n"
+    "                    }\n"
+    "                    break;\n"
+    "                case 'max-age':\n"
+    "                    $c['expires'] = time() + (int)$v;\n"
+    "                    break;\n"
+    "                case 'secure':\n"
+    "                    $c['secure'] = true;\n"
+    "                    break;\n"
+    "                case 'httponly':\n"
+    "                    $c['httpOnly'] = true;\n"
+    "                    break;\n"
+    "                case 'samesite':\n"
+    "                    $c['sameSite'] = ucfirst(strtolower($v));\n"
+    "                    break;\n"
+    "            }\n"
+    "        }\n"
+    "        return $c;\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_13[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1491,7 +2067,7 @@ static const char np_src_9[] =
     "}\n"
     "\n";
 
-static const char np_src_10[] =
+static const char np_src_14[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1590,7 +2166,7 @@ static const char np_src_10[] =
     "}\n"
     "\n";
 
-static const char np_src_11[] =
+static const char np_src_15[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1745,7 +2321,7 @@ static const char np_src_11[] =
     "}\n"
     "\n";
 
-static const char np_src_12[] =
+static const char np_src_16[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1855,7 +2431,7 @@ static const char np_src_12[] =
     "}\n"
     "\n";
 
-static const char np_src_13[] =
+static const char np_src_17[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1864,7 +2440,7 @@ static const char np_src_13[] =
     "}\n"
     "\n";
 
-static const char np_src_14[] =
+static const char np_src_18[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2009,7 +2585,7 @@ static const char np_src_14[] =
     "}\n"
     "\n";
 
-static const char np_src_15[] =
+static const char np_src_19[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2019,7 +2595,7 @@ static const char np_src_15[] =
     "}\n"
     "\n";
 
-static const char np_src_16[] =
+static const char np_src_20[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2047,7 +2623,7 @@ static const char np_src_16[] =
     "}\n"
     "\n";
 
-static const char np_src_17[] =
+static const char np_src_21[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2720,7 +3296,7 @@ static const char np_src_17[] =
     "}\n"
     "\n";
 
-static const char np_src_18[] =
+static const char np_src_22[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2803,7 +3379,7 @@ static const char np_src_18[] =
     "}\n"
     "\n";
 
-static const char np_src_19[] =
+static const char np_src_23[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3064,7 +3640,7 @@ static const char np_src_19[] =
     "}\n"
     "\n";
 
-static const char np_src_20[] =
+static const char np_src_24[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3786,7 +4362,7 @@ static const char np_src_20[] =
     "}\n"
     "\n";
 
-static const char np_src_21[] =
+static const char np_src_25[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3819,7 +4395,7 @@ static const char np_src_21[] =
     "}\n"
     "\n";
 
-static const char np_src_22[] =
+static const char np_src_26[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3928,7 +4504,7 @@ static const char np_src_22[] =
     "}\n"
     "\n";
 
-static const char np_src_23[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4153,7 +4729,7 @@ static const char np_src_23[] =
     "}\n"
     "\n";
 
-static const char np_src_24[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5028,7 +5604,7 @@ static const char np_src_24[] =
     "}\n"
     "\n";
 
-static const char np_src_25[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5254,7 +5830,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5363,7 +5939,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7018,7 +7594,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7091,7 +7667,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7101,6 +7677,12 @@ static const char np_src_29[] =
     "    public static function chromium(): BrowserType\n"
     "    {\n"
     "        return new BrowserType();\n"
+    "    }\n"
+    "\n"
+    "    /** Standalone HTTP client factory: Playwright::request()->newContext(['baseURL' => ...]) */\n"
+    "    public static function request(): APIRequest\n"
+    "    {\n"
+    "        return new APIRequest();\n"
     "    }\n"
     "\n"
     "    public static function selectors(): Selectors\n"
@@ -7134,7 +7716,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7301,7 +7883,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7441,7 +8023,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7520,11 +8102,46 @@ static const char np_src_32[] =
     "        $this->fallbackOverrides = array_merge($this->fallbackOverrides, $overrides);\n"
     "    }\n"
     "\n"
-    "    /** options: status, headers, contentType, body (string), json (mixed), path */\n"
+    "    /**\n"
+    "     * Perform the request (with optional overrides) and return the response without fulfilling the route,\n"
+    "     * so it can be modified and passed to fulfill(['response' => ...]).\n"
+    "     * options: url, method, headers, postData, maxRedirects, maxRetries, timeout\n"
+    "     */\n"
+    "    public function fetch(array $options = []): APIResponse\n"
+    "    {\n"
+    "        $o = array_merge($this->fallbackOverrides, $options);\n"
+    "        $req = $this->request;\n"
+    "        $fetch = [\n"
+    "            'method' => (string)($o['method'] \077\077 $req->method()),\n"
+    "            'headers' => (array)($o['headers'] \077\077 $req->headers()),\n"
+    "            'maxRedirects' => (int)($o['maxRedirects'] \077\077 20),\n"
+    "        ];\n"
+    "        $data = $o['postData'] \077\077 $req->postData();\n"
+    "        if ($data !== null && $data !== '') {\n"
+    "            $fetch['data'] = (string)$data;\n"
+    "        }\n"
+    "        foreach (['timeout', 'maxRetries'] as $k) {\n"
+    "            if (isset($o[$k])) {\n"
+    "                $fetch[$k] = $o[$k];\n"
+    "            }\n"
+    "        }\n"
+    "        return $this->page->context()->request()->fetch((string)($o['url'] \077\077 $req->url()), $fetch);\n"
+    "    }\n"
+    "\n"
+    "    /** options: status, headers, contentType, body (string), json (mixed), path, response (APIResponse from fetch()) */\n"
     "    public function fulfill(array $options = []): void\n"
     "    {\n"
     "        $this->claim('fulfill');\n"
-    "        $headers = (array)($options['headers'] \077\077 []);\n"
+    "        $resp = $options['response'] \077\077 null;\n"
+    "        $headers = (array)($options['headers'] \077\077 ($resp instanceof APIResponse \077 $resp->headers() : []));\n"
+    "        if ($resp instanceof APIResponse) {\n"
+    "            // the body below is already decoded\n"
+    "            unset($headers['content-encoding'], $headers['content-length'], $headers['transfer-encoding']);\n"
+    "            if (!isset($options['body']) && !array_key_exists('json', $options) && !isset($options['path'])) {\n"
+    "                $options['body'] = $resp->body();\n"
+    "            }\n"
+    "            $options['status'] = $options['status'] \077\077 $resp->status();\n"
+    "        }\n"
     "        $body = '';\n"
     "        if (array_key_exists('json', $options)) {\n"
     "            $body = (string)json_encode($options['json'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);\n"
@@ -7554,7 +8171,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7578,7 +8195,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7794,7 +8411,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7857,7 +8474,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7962,7 +8579,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_41[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7971,7 +8588,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_42[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7992,7 +8609,7 @@ static const char np_src_38[] =
     "}\n"
     "\n";
 
-static const char np_src_39[] =
+static const char np_src_43[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8179,7 +8796,7 @@ static const char np_src_39[] =
     "}\n"
     "\n";
 
-static const char np_src_40[] =
+static const char np_src_44[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8324,7 +8941,9 @@ static const char np_src_40[] =
     "    {\n"
     "        $out = [];\n"
     "        foreach ($headers as $k => $v) {\n"
-    "            $out[] = ['name' => (string)$k, 'value' => (string)$v];\n"
+    "            foreach (explode(\"\\n\", (string)$v) as $line) {\n"
+    "                $out[] = ['name' => (string)$k, 'value' => $line];\n"
+    "            }\n"
     "        }\n"
     "        return $out;\n"
     "    }\n"
@@ -8380,7 +8999,7 @@ static const char np_src_40[] =
     "}\n"
     "\n";
 
-static const char np_src_41[] =
+static const char np_src_45[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8424,48 +9043,52 @@ static const char np_src_41[] =
     "\n";
 
 static const np_library_entry np_library[] = {
-    {"APIResponseAssertions", np_src_0, sizeof(np_src_0) - 1},
-    {"Assertions", np_src_1, sizeof(np_src_1) - 1},
-    {"BlockingTransport", np_src_2, sizeof(np_src_2) - 1},
-    {"Browser", np_src_3, sizeof(np_src_3) - 1},
-    {"BrowserContext", np_src_4, sizeof(np_src_4) - 1},
-    {"BrowserType", np_src_5, sizeof(np_src_5) - 1},
-    {"CDPSession", np_src_6, sizeof(np_src_6) - 1},
-    {"Connection", np_src_7, sizeof(np_src_7) - 1},
-    {"ConsoleMessage", np_src_8, sizeof(np_src_8) - 1},
-    {"Dialog", np_src_9, sizeof(np_src_9) - 1},
-    {"Download", np_src_10, sizeof(np_src_10) - 1},
-    {"ElementHandle", np_src_11, sizeof(np_src_11) - 1},
-    {"EventEmitter", np_src_12, sizeof(np_src_12) - 1},
-    {"Exception", np_src_13, sizeof(np_src_13) - 1},
-    {"Expect", np_src_14, sizeof(np_src_14) - 1},
-    {"ExpectError", np_src_15, sizeof(np_src_15) - 1},
-    {"FileChooser", np_src_16, sizeof(np_src_16) - 1},
-    {"Frame", np_src_17, sizeof(np_src_17) - 1},
-    {"FrameLocator", np_src_18, sizeof(np_src_18) - 1},
-    {"GenericAssertions", np_src_19, sizeof(np_src_19) - 1},
-    {"Injected", np_src_20, sizeof(np_src_20) - 1},
-    {"JSError", np_src_21, sizeof(np_src_21) - 1},
-    {"JSHandle", np_src_22, sizeof(np_src_22) - 1},
-    {"Keyboard", np_src_23, sizeof(np_src_23) - 1},
-    {"Locator", np_src_24, sizeof(np_src_24) - 1},
-    {"LocatorAssertions", np_src_25, sizeof(np_src_25) - 1},
-    {"Mouse", np_src_26, sizeof(np_src_26) - 1},
-    {"Page", np_src_27, sizeof(np_src_27) - 1},
-    {"PageAssertions", np_src_28, sizeof(np_src_28) - 1},
-    {"Playwright", np_src_29, sizeof(np_src_29) - 1},
-    {"Request", np_src_30, sizeof(np_src_30) - 1},
-    {"Response", np_src_31, sizeof(np_src_31) - 1},
-    {"Route", np_src_32, sizeof(np_src_32) - 1},
-    {"RouteHandler", np_src_33, sizeof(np_src_33) - 1},
-    {"Screenshots", np_src_34, sizeof(np_src_34) - 1},
-    {"Selectors", np_src_35, sizeof(np_src_35) - 1},
-    {"SwooleTransport", np_src_36, sizeof(np_src_36) - 1},
-    {"TimeoutError", np_src_37, sizeof(np_src_37) - 1},
-    {"Touchscreen", np_src_38, sizeof(np_src_38) - 1},
-    {"Transport", np_src_39, sizeof(np_src_39) - 1},
-    {"Util", np_src_40, sizeof(np_src_40) - 1},
-    {"Waiter", np_src_41, sizeof(np_src_41) - 1}
+    {"APIRequest", np_src_0, sizeof(np_src_0) - 1},
+    {"APIRequestContext", np_src_1, sizeof(np_src_1) - 1},
+    {"APIResponse", np_src_2, sizeof(np_src_2) - 1},
+    {"APIResponseAssertions", np_src_3, sizeof(np_src_3) - 1},
+    {"Assertions", np_src_4, sizeof(np_src_4) - 1},
+    {"BlockingTransport", np_src_5, sizeof(np_src_5) - 1},
+    {"Browser", np_src_6, sizeof(np_src_6) - 1},
+    {"BrowserContext", np_src_7, sizeof(np_src_7) - 1},
+    {"BrowserType", np_src_8, sizeof(np_src_8) - 1},
+    {"CDPSession", np_src_9, sizeof(np_src_9) - 1},
+    {"Connection", np_src_10, sizeof(np_src_10) - 1},
+    {"ConsoleMessage", np_src_11, sizeof(np_src_11) - 1},
+    {"CookieJar", np_src_12, sizeof(np_src_12) - 1},
+    {"Dialog", np_src_13, sizeof(np_src_13) - 1},
+    {"Download", np_src_14, sizeof(np_src_14) - 1},
+    {"ElementHandle", np_src_15, sizeof(np_src_15) - 1},
+    {"EventEmitter", np_src_16, sizeof(np_src_16) - 1},
+    {"Exception", np_src_17, sizeof(np_src_17) - 1},
+    {"Expect", np_src_18, sizeof(np_src_18) - 1},
+    {"ExpectError", np_src_19, sizeof(np_src_19) - 1},
+    {"FileChooser", np_src_20, sizeof(np_src_20) - 1},
+    {"Frame", np_src_21, sizeof(np_src_21) - 1},
+    {"FrameLocator", np_src_22, sizeof(np_src_22) - 1},
+    {"GenericAssertions", np_src_23, sizeof(np_src_23) - 1},
+    {"Injected", np_src_24, sizeof(np_src_24) - 1},
+    {"JSError", np_src_25, sizeof(np_src_25) - 1},
+    {"JSHandle", np_src_26, sizeof(np_src_26) - 1},
+    {"Keyboard", np_src_27, sizeof(np_src_27) - 1},
+    {"Locator", np_src_28, sizeof(np_src_28) - 1},
+    {"LocatorAssertions", np_src_29, sizeof(np_src_29) - 1},
+    {"Mouse", np_src_30, sizeof(np_src_30) - 1},
+    {"Page", np_src_31, sizeof(np_src_31) - 1},
+    {"PageAssertions", np_src_32, sizeof(np_src_32) - 1},
+    {"Playwright", np_src_33, sizeof(np_src_33) - 1},
+    {"Request", np_src_34, sizeof(np_src_34) - 1},
+    {"Response", np_src_35, sizeof(np_src_35) - 1},
+    {"Route", np_src_36, sizeof(np_src_36) - 1},
+    {"RouteHandler", np_src_37, sizeof(np_src_37) - 1},
+    {"Screenshots", np_src_38, sizeof(np_src_38) - 1},
+    {"Selectors", np_src_39, sizeof(np_src_39) - 1},
+    {"SwooleTransport", np_src_40, sizeof(np_src_40) - 1},
+    {"TimeoutError", np_src_41, sizeof(np_src_41) - 1},
+    {"Touchscreen", np_src_42, sizeof(np_src_42) - 1},
+    {"Transport", np_src_43, sizeof(np_src_43) - 1},
+    {"Util", np_src_44, sizeof(np_src_44) - 1},
+    {"Waiter", np_src_45, sizeof(np_src_45) - 1}
 };
 
 #endif

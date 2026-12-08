@@ -76,11 +76,46 @@ final class Route
         $this->fallbackOverrides = array_merge($this->fallbackOverrides, $overrides);
     }
 
-    /** options: status, headers, contentType, body (string), json (mixed), path */
+    /**
+     * Perform the request (with optional overrides) and return the response without fulfilling the route,
+     * so it can be modified and passed to fulfill(['response' => ...]).
+     * options: url, method, headers, postData, maxRedirects, maxRetries, timeout
+     */
+    public function fetch(array $options = []): APIResponse
+    {
+        $o = array_merge($this->fallbackOverrides, $options);
+        $req = $this->request;
+        $fetch = [
+            'method' => (string)($o['method'] ?? $req->method()),
+            'headers' => (array)($o['headers'] ?? $req->headers()),
+            'maxRedirects' => (int)($o['maxRedirects'] ?? 20),
+        ];
+        $data = $o['postData'] ?? $req->postData();
+        if ($data !== null && $data !== '') {
+            $fetch['data'] = (string)$data;
+        }
+        foreach (['timeout', 'maxRetries'] as $k) {
+            if (isset($o[$k])) {
+                $fetch[$k] = $o[$k];
+            }
+        }
+        return $this->page->context()->request()->fetch((string)($o['url'] ?? $req->url()), $fetch);
+    }
+
+    /** options: status, headers, contentType, body (string), json (mixed), path, response (APIResponse from fetch()) */
     public function fulfill(array $options = []): void
     {
         $this->claim('fulfill');
-        $headers = (array)($options['headers'] ?? []);
+        $resp = $options['response'] ?? null;
+        $headers = (array)($options['headers'] ?? ($resp instanceof APIResponse ? $resp->headers() : []));
+        if ($resp instanceof APIResponse) {
+            // the body below is already decoded
+            unset($headers['content-encoding'], $headers['content-length'], $headers['transfer-encoding']);
+            if (!isset($options['body']) && !array_key_exists('json', $options) && !isset($options['path'])) {
+                $options['body'] = $resp->body();
+            }
+            $options['status'] = $options['status'] ?? $resp->status();
+        }
         $body = '';
         if (array_key_exists('json', $options)) {
             $body = (string)json_encode($options['json'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

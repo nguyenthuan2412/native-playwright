@@ -135,6 +135,22 @@ final class BrowserContext
         $this->emit($event, $arg);
     }
 
+    private ?APIRequestContext $request = null;
+
+    /** HTTP client that shares cookies with this context (Playwright's context.request). */
+    public function request(): APIRequestContext
+    {
+        if ($this->request === null) {
+            $o = $this->options;
+            $opts = array_intersect_key($o, array_flip(['baseURL', 'extraHTTPHeaders', 'httpCredentials', 'ignoreHTTPSErrors', 'userAgent']));
+            if (isset($o['proxy'])) {
+                $opts['proxy'] = $o['proxy'];
+            }
+            $this->request = new APIRequestContext($opts, $this);
+        }
+        return $this->request;
+    }
+
     // ------------------------------------------------------------ pages
 
     public function newPage(): Page

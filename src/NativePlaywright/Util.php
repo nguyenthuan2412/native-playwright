@@ -142,7 +142,9 @@ final class Util
     {
         $out = [];
         foreach ($headers as $k => $v) {
-            $out[] = ['name' => (string)$k, 'value' => (string)$v];
+            foreach (explode("\n", (string)$v) as $line) {
+                $out[] = ['name' => (string)$k, 'value' => $line];
+            }
         }
         return $out;
     }

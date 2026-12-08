@@ -9,6 +9,12 @@ final class Playwright
         return new BrowserType();
     }
 
+    /** Standalone HTTP client factory: Playwright::request()->newContext(['baseURL' => ...]) */
+    public static function request(): APIRequest
+    {
+        return new APIRequest();
+    }
+
     public static function selectors(): Selectors
     {
         return Selectors::instance();
