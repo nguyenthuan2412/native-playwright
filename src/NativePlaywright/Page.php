@@ -31,6 +31,8 @@ final class Page
     /** @var list<array{0:Locator,1:\Closure,2:bool,3:int,4:int}> locator, handler, noWaitAfter, times, count */
     private array $locatorHandlers = [];
     private bool $runningLocatorHandler = false;
+    /** @var array<string, Worker> sessionId => dedicated worker */
+    private array $workers = [];
     private bool $closed = false;
     private bool $fetchEnabled = false;
     private bool $fileChooserIntercepted = false;
@@ -112,22 +114,6 @@ final class Page
         return Util::remoteValue((array)$r['result']);
     }
 
-    private static function packArg(mixed $v, array &$handles): mixed
-    {
-        if ($v instanceof JSHandle) {
-            $handles[] = $v;
-            return ['__pwlite_h' => count($handles) - 1];
-        }
-        if (is_array($v)) {
-            $o = [];
-            foreach ($v as $k => $x) {
-                $o[$k] = self::packArg($x, $handles);
-            }
-            return $o;
-        }
-        return $v;
-    }
-
     /**
      * @internal Call a user-supplied JS function. $lead handles are passed first (e.g. the element for
      * locator.evaluate), then $arg, which may contain JSHandles anywhere inside arrays.
@@ -136,26 +122,7 @@ final class Page
      */
     public function callUserFunction(string $js, mixed $arg, array $lead, string $objectId, int $contextId, bool $returnHandle, Frame $frame): mixed
     {
-        $handles = [];
-        $packed = self::packArg($arg, $handles);
-        $params = [];
-        $args = [];
-        foreach ($lead as $i => $h) {
-            $params[] = 'l' . $i;
-            $args[] = $h->asCallArgument();
-        }
-        $args[] = ['value' => $packed];
-        foreach ($handles as $h) {
-            $args[] = $h->asCallArgument();
-        }
-        $fn = Util::isFunction($js) ? $js : '() => (' . $js . ')';
-        $call = implode(', ', array_merge($params, ['rev(__a)']));
-        $decl = 'async function (' . implode(', ', array_merge($params, ['__a', '...__h'])) . ') {'
-            . ' const rev = v => { if (v && typeof v === "object") { if (Array.isArray(v)) return v.map(rev); const k = Object.keys(v);'
-            . ' if (k.length === 1 && k[0] === "__pwlite_h") return __h[v.__pwlite_h]; const o = {}; for (const x of k) o[x] = rev(v[x]); return o; } return v; };'
-            . ' const f = (' . $fn . '); const r = typeof f === "function" ? await f(' . $call . ') : f;'
-            . ' return ' . ($returnHandle ? 'r' : '(' . Util::SERIALIZER . ')(r)') . '; }';
-        $p = ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];
+        $p = Util::userFunctionCall($js, $arg, $lead, $returnHandle);
         if ($objectId !== '') {
             $p['objectId'] = $objectId;
         } else {
@@ -284,6 +251,8 @@ final class Page
             $calls[] = ['Fetch.enable', $this->fetchParams()];
             $this->fetchEnabled = true;
         }
+        // child targets of this page: dedicated workers (and out-of-process iframes when site isolation is on)
+        $calls[] = ['Target.setAutoAttach', ['autoAttach' => true, 'waitForDebuggerOnStart' => true, 'flatten' => true]];
         $calls[] = ['Runtime.runIfWaitingForDebugger'];
         $res = $this->t->callMany($calls, $this->sessionId, true);
         $this->loadFrameTree((array)($res[1]['frameTree'] ?? []));
@@ -573,6 +542,35 @@ final class Page
                     $resp = $cred === null ? ['response' => 'CancelAuth'] : ['response' => 'ProvideCredentials', 'username' => (string)$cred['username'], 'password' => (string)$cred['password']];
                     $self->send('Fetch.continueWithAuth', ['requestId' => $p['requestId'], 'authChallengeResponse' => $resp]);
                 });
+                break;
+            case 'Target.attachedToTarget':
+                $info = (array)$p['targetInfo'];
+                $sid = (string)$p['sessionId'];
+                $self = $this;
+                $t = $this->t;
+                if (($info['type'] ?? '') === 'worker') {
+                    $w = new Worker($this->t, $sid, (string)($info['url'] ?? ''), $this->timeoutSeconds([]));
+                    $this->workers[$sid] = $w;
+                    $this->t->async(static function () use ($self, $w): void {
+                        $w->initialize();
+                        $self->emit('worker', $w);
+                    });
+                } else {
+                    $this->t->async(static function () use ($t, $sid): void {
+                        try {
+                            $t->call('Runtime.runIfWaitingForDebugger', [], $sid, 10.0);
+                        } catch (Exception $e) {
+                        }
+                    });
+                }
+                break;
+            case 'Target.detachedFromTarget':
+                $sid = (string)$p['sessionId'];
+                $w = $this->workers[$sid] ?? null;
+                if ($w !== null) {
+                    unset($this->workers[$sid]);
+                    $w->didClose();
+                }
                 break;
             case 'Inspector.targetCrashed':
                 $this->emit('crash', $this);
@@ -921,10 +919,10 @@ final class Page
         return $this->requestLog;
     }
 
-    /** Dedicated web workers of this page. */
+    /** @return list<Worker> dedicated web workers of this page */
     public function workers(): array
     {
-        return [];
+        return array_values($this->workers);
     }
 
     /** Playwright Inspector is not available: no-op. */
@@ -994,6 +992,10 @@ final class Page
         foreach ($this->frames as $f) {
             $f->detached = true;
         }
+        foreach ($this->workers as $w) {
+            $w->didClose();
+        }
+        $this->workers = [];
         $this->requests = [];
         $this->navRequests = [];
         $this->routes = [];

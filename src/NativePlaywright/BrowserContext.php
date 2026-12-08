@@ -58,6 +58,9 @@ final class BrowserContext
             $calls[] = ['Browser.grantPermissions', $this->permissionParams((array)$o['permissions'], '')];
         }
         $this->t->callMany($calls, '', true);
+        if (($o['serviceWorkers'] ?? 'allow') === 'block') {
+            $this->initScripts[] = '(() => { if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new DOMException("Service workers are blocked", "SecurityError")); } })()';
+        }
         if (isset($o['storageState'])) {
             $state = is_string($o['storageState']) ? json_decode((string)file_get_contents($o['storageState']), true) : (array)$o['storageState'];
             if (!empty($state['cookies'])) {
@@ -136,6 +139,33 @@ final class BrowserContext
     }
 
     private ?APIRequestContext $request = null;
+    /** @var array<string, Worker> */
+    private array $serviceWorkers = [];
+
+    /** @return list<Worker> */
+    public function serviceWorkers(): array
+    {
+        return array_values($this->serviceWorkers);
+    }
+
+    /** Extension background pages: not available in headless Chromium. */
+    public function backgroundPages(): array
+    {
+        return [];
+    }
+
+    /** @internal */
+    public function addServiceWorker(Worker $w): void
+    {
+        $this->serviceWorkers[$w->sessionId] = $w;
+        $this->emit('serviceworker', $w);
+    }
+
+    /** @internal */
+    public function removeServiceWorker(Worker $w): void
+    {
+        unset($this->serviceWorkers[$w->sessionId]);
+    }
 
     /** HTTP client that shares cookies with this context (Playwright's context.request). */
     public function request(): APIRequestContext

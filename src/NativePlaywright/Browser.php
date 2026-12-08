@@ -19,6 +19,8 @@ final class Browser
     private string $userAgent = '';
     private string $version = '';
     private ?BrowserContext $defaultContext = null;
+    /** @var array<string, array{0:Worker,1:BrowserContext}> */
+    private array $serviceWorkers = [];
 
     public function __construct(private Transport $t, private Connection $conn, private array $launchOptions)
     {
@@ -184,8 +186,18 @@ final class Browser
                     $this->t->async(static function () use ($self, $sid, $info): void {
                         $self->attachPage($sid, $info);
                     });
+                } elseif (($info['type'] ?? '') === 'service_worker') {
+                    $ctx = $this->contexts[(string)($info['browserContextId'] ?? '')] ?? $this->defaultContext;
+                    $w = new Worker($this->t, $sid, (string)($info['url'] ?? ''), 30.0);
+                    if ($ctx !== null) {
+                        $this->serviceWorkers[$sid] = [$w, $ctx];
+                    }
+                    $this->t->async(static function () use ($w, $ctx): void {
+                        $w->initialize();
+                        $ctx?->addServiceWorker($w);
+                    });
                 } else {
-                    // iframes (OOPIF), workers...: let them run
+                    // shared workers, other targets: let them run
                     $t = $this->t;
                     $this->t->async(static function () use ($t, $sid): void {
                         try {
@@ -201,6 +213,12 @@ final class Browser
                 if ($page !== null) {
                     unset($this->sessions[$sid], $this->pages[$page->targetId]);
                     $page->didClose();
+                }
+                $sw = $this->serviceWorkers[$sid] ?? null;
+                if ($sw !== null) {
+                    unset($this->serviceWorkers[$sid]);
+                    $sw[1]->removeServiceWorker($sw[0]);
+                    $sw[0]->didClose();
                 }
                 $this->t->offSession($sid);
                 break;

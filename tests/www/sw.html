@@ -1,0 +1,4 @@
+<!doctype html><title>SW</title>
+<script>
+window.swResult = navigator.serviceWorker.register('/sw.js').then(() => 'registered', e => 'blocked: ' + e.name);
+</script>

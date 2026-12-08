@@ -110,6 +110,51 @@ final class Util
         return $origin . $dir . $url;
     }
 
+    private static function packArg(mixed $v, array &$handles): mixed
+    {
+        if ($v instanceof JSHandle) {
+            $handles[] = $v;
+            return ['__pwlite_h' => count($handles) - 1];
+        }
+        if (is_array($v)) {
+            $o = [];
+            foreach ($v as $k => $x) {
+                $o[$k] = self::packArg($x, $handles);
+            }
+            return $o;
+        }
+        return $v;
+    }
+
+    /**
+     * Runtime.callFunctionOn params for a user-supplied function: $lead handles first, then $arg (which may contain
+     * JSHandles anywhere inside arrays). The caller adds objectId / executionContextId.
+     * @param list<JSHandle> $lead
+     */
+    public static function userFunctionCall(string $js, mixed $arg, array $lead, bool $returnHandle): array
+    {
+        $handles = [];
+        $packed = self::packArg($arg, $handles);
+        $params = [];
+        $args = [];
+        foreach ($lead as $i => $h) {
+            $params[] = 'l' . $i;
+            $args[] = $h->asCallArgument();
+        }
+        $args[] = ['value' => $packed];
+        foreach ($handles as $h) {
+            $args[] = $h->asCallArgument();
+        }
+        $fn = self::isFunction($js) ? $js : '() => (' . $js . ')';
+        $call = implode(', ', array_merge($params, ['rev(__a)']));
+        $decl = 'async function (' . implode(', ', array_merge($params, ['__a', '...__h'])) . ') {'
+            . ' const rev = v => { if (v && typeof v === "object") { if (Array.isArray(v)) return v.map(rev); const k = Object.keys(v);'
+            . ' if (k.length === 1 && k[0] === "__pwlite_h") return __h[v.__pwlite_h]; const o = {}; for (const x of k) o[x] = rev(v[x]); return o; } return v; };'
+            . ' const f = (' . $fn . '); const r = typeof f === "function" ? await f(' . $call . ') : f;'
+            . ' return ' . ($returnHandle ? 'r' : '(' . self::SERIALIZER . ')(r)') . '; }';
+        return ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];
+    }
+
     /** CDP RemoteObject (returnByValue) -> PHP value */
     public static function remoteValue(array $ro): mixed
     {

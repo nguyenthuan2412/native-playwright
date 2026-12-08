@@ -765,6 +765,40 @@ function suite(): void
         $p->close();
     });
 
+
+    check('workers: dedicated worker evaluate and close', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<p>w</p>');
+        $w = $p->expectEvent('worker', fn() => $p->evaluate('() => { window.w = new Worker(URL.createObjectURL(new Blob(["self.x = 7; onmessage = e => postMessage(e.data * 2)"], { type: "text/javascript" }))); }'));
+        ok($w instanceof NativePlaywright\Worker);
+        ok(str_starts_with($w->url(), 'blob:'), $w->url());
+        eq($w->evaluate('self.x'), 7);
+        eq($w->evaluate('(n) => n + self.x', 3), 10);
+        eq($w->evaluateHandle('() => ({ k: 1 })')->jsonValue(), ['k' => 1]);
+        eq(count($p->workers()), 1);
+        $closed = $w->expectEvent('close', fn() => $p->evaluate('() => window.w.terminate()'));
+        ok($closed === $w && $w->isClosed());
+        eq($p->workers(), []);
+        $p->close();
+    });
+
+    check('service workers: event, evaluate, block option', function () use ($browser) {
+        $c = $browser->newContext(['baseURL' => BASE]);
+        $p = $c->newPage();
+        $sw = $c->expectEvent('serviceworker', fn() => $p->goto('/sw.html'));
+        ok(str_ends_with($sw->url(), '/sw.js'), $sw->url());
+        eq($p->evaluate('window.swResult'), 'registered');
+        eq($sw->evaluate('self.swLoaded'), 'yes');
+        eq(count($c->serviceWorkers()), 1);
+        $c->close();
+        $blocked = $browser->newContext(['baseURL' => BASE, 'serviceWorkers' => 'block']);
+        $p = $blocked->newPage();
+        $p->goto('/sw.html');
+        eq($p->evaluate('window.swResult'), 'blocked: SecurityError');
+        eq($blocked->serviceWorkers(), []);
+        $blocked->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

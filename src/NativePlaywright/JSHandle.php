@@ -7,8 +7,14 @@ class JSHandle
     protected bool $disposed = false;
 
     /** @param array $remote CDP RemoteObject */
-    public function __construct(protected Frame $frame, protected array $remote)
+    public function __construct(protected Frame|Worker $frame, protected array $remote)
     {
+    }
+
+    /** Page (for frames) or Worker that owns the JavaScript realm of this value. */
+    private function scope(): Page|Worker
+    {
+        return $this->frame instanceof Frame ? $this->frame->page() : $this->frame;
     }
 
     /** @internal */
@@ -30,7 +36,7 @@ class JSHandle
     }
 
     /** @internal */
-    public function frame(): Frame
+    public function frame(): Frame|Worker
     {
         return $this->frame;
     }
@@ -38,12 +44,12 @@ class JSHandle
     /** Run $js with this value as its first argument. */
     public function evaluate(string $js, mixed $arg = null): mixed
     {
-        return $this->frame->page()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, false, $this->frame);
+        return $this->scope()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, false, $this->frame);
     }
 
     public function evaluateHandle(string $js, mixed $arg = null): JSHandle
     {
-        return $this->frame->page()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, true, $this->frame);
+        return $this->scope()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, true, $this->frame);
     }
 
     public function getProperty(string $name): JSHandle
@@ -51,7 +57,7 @@ class JSHandle
         if ($this->objectId() === '') {
             return new JSHandle($this->frame, ['type' => 'undefined']);
         }
-        return $this->frame->page()->callUserFunction('(o, n) => o[n]', $name, [$this], $this->objectId(), 0, true, $this->frame);
+        return $this->scope()->callUserFunction('(o, n) => o[n]', $name, [$this], $this->objectId(), 0, true, $this->frame);
     }
 
     /** @return array<string, JSHandle> own enumerable properties */
@@ -60,7 +66,7 @@ class JSHandle
         if ($this->objectId() === '') {
             return [];
         }
-        $page = $this->frame->page();
+        $page = $this->scope();
         $r = $page->send('Runtime.getProperties', ['objectId' => $this->objectId(), 'ownProperties' => true]);
         $out = [];
         foreach ((array)($r['result'] ?? []) as $p) {
@@ -78,7 +84,7 @@ class JSHandle
         if ($this->objectId() === '') {
             return Util::remoteValue($this->remote);
         }
-        return $this->frame->page()->callUserFunction('(o) => o', null, [$this], $this->objectId(), 0, false, $this->frame);
+        return $this->scope()->callUserFunction('(o) => o', null, [$this], $this->objectId(), 0, false, $this->frame);
     }
 
     public function asElement(): ?ElementHandle
@@ -92,7 +98,7 @@ class JSHandle
             return;
         }
         $this->disposed = true;
-        $this->frame->page()->releaseObject($this->objectId());
+        $this->scope()->releaseObject($this->objectId());
     }
 
     public function __toString(): string
