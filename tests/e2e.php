@@ -799,6 +799,42 @@ function suite(): void
         $blocked->close();
     });
 
+
+    check('websockets: observe frames and close', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->goto(BASE . '/second.html');
+        $ws = $p->expectEvent('websocket', fn() => $p->evaluate('() => { window.s = new WebSocket("ws://127.0.0.1:8003/"); s.onopen = () => s.send("hi"); }'));
+        eq($ws->url(), 'ws://127.0.0.1:8003/');
+        $recv = $ws->waitForEvent('framereceived');
+        eq($recv['payload'], 'echo:hi');
+        $ws->expectEvent('close', fn() => $p->evaluate('() => s.close()'));
+        ok($ws->isClosed());
+        $p->close();
+    });
+
+    check('websockets: routeWebSocket mock, proxy, passthrough', function () use ($browser) {
+        $p = $browser->newPage();
+        $closed = [];
+        $p->routeWebSocket('ws://127.0.0.1:9/mock', function (NativePlaywright\WebSocketRoute $ws) use (&$closed) {
+            $ws->onMessage(fn(string $m) => $ws->send('mock:' . $m));
+            $ws->onClose(function ($code, $reason) use (&$closed) { $closed[] = $code; });
+        });
+        $p->routeWebSocket('/:8003\/proxy$/', function (NativePlaywright\WebSocketRoute $ws) {
+            $server = $ws->connectToServer();
+            $ws->onMessage(fn(string $m) => $server->send(strtoupper($m)));
+            $server->onMessage(fn(string $m) => $ws->send('[' . $m . ']'));
+        });
+        $p->goto(BASE . '/second.html');
+        $talk = 'async (url) => { const s = new WebSocket(url); await new Promise((r, j) => { s.onopen = r; s.onerror = j; });'
+            . ' const got = new Promise(r => s.onmessage = e => r(e.data)); s.send("abc"); const v = await got; s.close(4000, "bye"); return v; }';
+        eq($p->evaluate($talk, 'ws://127.0.0.1:9/mock'), 'mock:abc');
+        eq($p->evaluate($talk, 'ws://127.0.0.1:8003/proxy'), '[echo:ABC]');
+        eq($p->evaluate($talk, 'ws://127.0.0.1:8003/plain'), 'echo:abc');
+        $p->waitForTimeout(200);
+        eq($closed, [4000]);
+        $p->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

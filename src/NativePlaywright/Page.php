@@ -33,6 +33,12 @@ final class Page
     private bool $runningLocatorHandler = false;
     /** @var array<string, Worker> sessionId => dedicated worker */
     private array $workers = [];
+    /** @var array<string, WebSocket> requestId => socket */
+    private array $sockets = [];
+    /** @var list<array{0:string|\Closure,1:\Closure}> */
+    private array $wsRoutes = [];
+    /** @var array<string, WebSocketRoute> "frameId:id" => route */
+    private array $wsRouted = [];
     private bool $closed = false;
     private bool $fetchEnabled = false;
     private bool $fileChooserIntercepted = false;
@@ -572,6 +578,26 @@ final class Page
                     $w->didClose();
                 }
                 break;
+            case 'Network.webSocketCreated':
+                $ws = new WebSocket($this, (string)$p['url']);
+                $this->sockets[(string)$p['requestId']] = $ws;
+                $this->emit('websocket', $ws);
+                break;
+            case 'Network.webSocketFrameSent':
+            case 'Network.webSocketFrameReceived':
+                $ws = $this->sockets[(string)$p['requestId']] ?? null;
+                $ws?->onFrame($method === 'Network.webSocketFrameSent' ? 'framesent' : 'framereceived', (array)($p['response'] ?? []));
+                break;
+            case 'Network.webSocketFrameError':
+                ($this->sockets[(string)$p['requestId']] ?? null)?->onError((string)($p['errorMessage'] ?? ''));
+                break;
+            case 'Network.webSocketClosed':
+                $ws = $this->sockets[(string)$p['requestId']] ?? null;
+                if ($ws !== null) {
+                    unset($this->sockets[(string)$p['requestId']]);
+                    $ws->onClose();
+                }
+                break;
             case 'Inspector.targetCrashed':
                 $this->emit('crash', $this);
                 break;
@@ -901,6 +927,54 @@ final class Page
     }
 
     /** $script: JS source, or ['path' => file] / ['content' => js] */
+    /** @internal */
+    public function transportForEvents(): Transport
+    {
+        return $this->t;
+    }
+
+    /**
+     * Intercept WebSockets the page opens to $url (glob, "/regex/" or Closure(string $url): bool).
+     * Must be set up before the page creates the socket. See WebSocketRoute.
+     */
+    public function routeWebSocket(string|\Closure $url, \Closure $handler): void
+    {
+        $this->wsRoutes[] = [$url, $handler];
+        $this->context->ensureWebSocketBridge();
+    }
+
+    /** @internal */
+    public function webSocketHandler(string $url): ?\Closure
+    {
+        foreach (array_reverse($this->wsRoutes) as [$pattern, $handler]) {
+            if (Util::urlMatches($pattern, $url, $this->context->baseURL())) {
+                return $handler;
+            }
+        }
+        return null;
+    }
+
+    /** @internal messages from the WebSocket mock in the page */
+    public function onWebSocketBridge(Frame $frame, array $m): void
+    {
+        $key = $frame->id . ':' . (int)$m['id'];
+        if (($m['type'] ?? '') === 'create') {
+            $url = (string)$m['url'];
+            $route = new WebSocketRoute($frame, (int)$m['id'], $url);
+            $handler = $this->webSocketHandler($url) ?? $this->context->webSocketHandler($url);
+            if ($handler === null) {
+                $route->command(['type' => 'passthrough']);
+                return;
+            }
+            $this->wsRouted[$key] = $route;
+            $handler($route);
+            $route->command($route->routedCommand());
+            return;
+        }
+        $route = $this->wsRouted[$key] ?? null;
+        $route?->dispatch($m);
+    }
+
     /** Up to 200 most recent console messages. */
     public function consoleMessages(): array
     {

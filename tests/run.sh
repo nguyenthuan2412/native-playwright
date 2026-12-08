@@ -5,6 +5,8 @@ php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 &
 S1=$!
 php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 &
 S2=$!
+php tests/ws-server.php 127.0.0.1:8003 >/dev/null 2>&1 &
+S3=$!
 sleep 0.5
 rc=0
 EXT=${EXT:-$PWD/ext/modules/native_playwright.so}
@@ -14,5 +16,5 @@ if php -m | grep -qi '^swoole$'; then
 else
   echo "== Swoole not installed: skipping coroutine mode"
 fi
-kill $S1 $S2
+kill $S1 $S2 $S3
 exit $rc

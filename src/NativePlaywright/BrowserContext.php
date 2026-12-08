@@ -142,6 +142,49 @@ final class BrowserContext
     /** @var array<string, Worker> */
     private array $serviceWorkers = [];
 
+    /** @var list<array{0:string|\Closure,1:\Closure}> */
+    private array $wsRoutes = [];
+    private bool $wsBridge = false;
+
+    /** Intercept WebSockets opened by any page of this context. See Page::routeWebSocket(). */
+    public function routeWebSocket(string|\Closure $url, \Closure $handler): void
+    {
+        $this->wsRoutes[] = [$url, $handler];
+        $this->ensureWebSocketBridge();
+    }
+
+    /** @internal */
+    public function webSocketHandler(string $url): ?\Closure
+    {
+        foreach (array_reverse($this->wsRoutes) as [$pattern, $handler]) {
+            if (Util::urlMatches($pattern, $url, $this->baseURL())) {
+                return $handler;
+            }
+        }
+        return null;
+    }
+
+    /** @internal install the page-side WebSocket mock (once per context) */
+    public function ensureWebSocketBridge(): void
+    {
+        if ($this->wsBridge) {
+            return;
+        }
+        $this->wsBridge = true;
+        $this->exposeBinding('__pwliteWsBridge', static function (array $source, mixed $m): void {
+            $source['page']->onWebSocketBridge($source['frame'], (array)$m);
+        });
+        $this->addInitScript(WebSocketRoute::SCRIPT);
+        foreach ($this->pages as $p) {
+            foreach ($p->frames() as $f) {
+                try {
+                    $f->evaluate(WebSocketRoute::SCRIPT);
+                } catch (Exception $e) {
+                }
+            }
+        }
+    }
+
     /** @return list<Worker> */
     public function serviceWorkers(): array
     {

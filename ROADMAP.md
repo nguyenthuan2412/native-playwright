@@ -36,9 +36,9 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 3 — targets
 
-- [ ] Web workers: `Worker` (`evaluate`, `evaluateHandle`, `url`), page `worker` event, `workers()`
-- [ ] Service workers: `serviceworker` event, `serviceWorkers()`, `serviceWorkers: 'block'` option
-- [ ] WebSockets: `WebSocket` events (`framesent`, `framereceived`, `close`, `socketerror`), `routeWebSocket` + `WebSocketRoute`
+- [x] Web workers: `Worker` (`evaluate`, `evaluateHandle`, `url`), page `worker` event, `workers()`
+- [x] Service workers: `serviceworker` event, `serviceWorkers()`, `serviceWorkers: 'block'` option
+- [x] WebSockets: `WebSocket` events (`framesent`, `framereceived`, `close`, `socketerror`), `routeWebSocket` + `WebSocketRoute`
 - [ ] Out-of-process iframes (site isolation on)
 - [ ] Background pages / extensions are N/A for headless shell — document
 
