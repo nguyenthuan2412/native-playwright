@@ -104,6 +104,10 @@ final class Frame
         if (isset($r['exceptionDetails'])) {
             throw new Exception('Failed to inject: ' . (string)($r['exceptionDetails']['exception']['description'] ?? $r['exceptionDetails']['text'] ?? ''));
         }
+        foreach (Selectors::engines() as $name => $src) {
+            $this->page->send('Runtime.evaluate', ['contextId' => $ctx, 'expression' => '(() => { const e = (' . $src . '); __pwlite.registerEngine('
+                . Locator::js($name) . ', typeof e === "function" ? e() : e); })()']);
+        }
         $this->injectedContext = $ctx;
         return $ctx;
     }

@@ -45,6 +45,18 @@ final class Response
         return Util::lowerHeaders($this->headers);
     }
 
+    /** @return list<array{name:string,value:string}> every header line (repeated headers stay separate) */
+    public function headersArray(): array
+    {
+        $out = [];
+        foreach ($this->headers as $k => $v) {
+            foreach (explode("\n", (string)$v) as $line) {
+                $out[] = ['name' => (string)$k, 'value' => $line];
+            }
+        }
+        return $out;
+    }
+
     public function allHeaders(): array
     {
         return $this->headers();

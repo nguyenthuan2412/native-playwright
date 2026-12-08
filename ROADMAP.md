@@ -19,13 +19,14 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
       page (`toHaveTitle`, `toHaveURL`, `toHaveScreenshot`), API response (`toBeOK`), `not`, `soft`, custom timeout/message
 - [x] `JSHandle` / `ElementHandle` (`evaluateHandle`, `$`, `$$`, `$eval`, `$$eval`, `jsonValue`, `getProperty`,
       `getProperties`, `asElement`, `dispose`, element actions and queries, `locator.elementHandle(s)`)
-- [ ] `selectors.register()` custom selector engines; `selectors.setTestIdAttribute()`
-- [ ] Launch `channel` (`chrome`, `chrome-beta`, `msedge`, …), `env`, `handleSIGINT/TERM/HUP`, `tracesDir`
-- [ ] Page: `addLocatorHandler`/`removeLocatorHandler`, `consoleMessages()`, `pageErrors()`, `requests()`,
-      `isClosed`, `opener`, `pause` (no-op), `requestGC`, `workers()`
-- [ ] Request/Response: `headersArray()`, `allHeaders()`, `serviceWorker()`, `existingResponse`,
+- [x] `selectors.register()` custom selector engines; `selectors.setTestIdAttribute()`
+- [x] Launch `channel` (`chrome`, `chrome-beta`, `msedge`, …), `env`
+- [ ] `handleSIGINT/TERM/HUP`, `tracesDir` (with Milestone 6)
+- [x] Page: `addLocatorHandler`/`removeLocatorHandler`, `consoleMessages()`, `pageErrors()`, `requests()`,
+      `isClosed`, `opener`, `pause` (no-op), `requestGC` — `workers()` gets real data in Milestone 3
+- [x] Request/Response: `headersArray()`, `allHeaders()`, `serviceWorker()`, `existingResponse`,
       `Response::headersArray()`, `securityDetails()`, `serverAddr()`
-- [ ] Locator: `elementHandle(s)`, `evaluateHandle`, `highlight`, `describe`, `pressSequentially` options parity
+- [x] Locator: `elementHandle(s)`, `evaluateHandle`, `highlight`, `describe`, `pressSequentially` options parity
 
 ## Milestone 2 — HTTP
 

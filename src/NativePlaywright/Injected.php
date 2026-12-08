@@ -307,7 +307,11 @@ function runEngine(part, roots, prevRoots, cache) {
         return a;
       });
     }
-    default: throw new Error('Unknown selector engine "' + engine + '"');
+    default: {
+      const ce = customEngines.get(engine);
+      if (!ce) throw new Error('Unknown selector engine "' + engine + '"');
+      return fromRoots(r => ce.queryAll ? [...ce.queryAll(r, body)] : [ce.query(r, body)].filter(Boolean));
+    }
   }
 }
 const PSEUDO = /:(visible|has-text|text-is|text-matches|text)(?:\(((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)])*)\))?/g;
@@ -384,10 +388,12 @@ const NEEDS_ENABLED = new Set(['click', 'dblclick', 'check', 'uncheck', 'tap', '
 
 // ElementHandle registry: id -> WeakRef(element), so handles can reuse every locator action
 const handles = new Map(); let handleSeq = 0;
+const customEngines = new Map();
 const api = {
   query, describe,
   register(el) { const id = ++handleSeq; handles.set(id, new WeakRef(el)); return id; },
   unregister(id) { handles.delete(id); },
+  registerEngine(name, engine) { customEngines.set(name, engine); ENGINES.add(name); },
   one(sel, strict) {
     const els = query(sel);
     if (strict && els.length > 1) throw new Error(`strict mode violation: "${sel}" resolved to ${els.length} elements:\n` + els.slice(0, 10).map((e, i) => `    ${i + 1}) ${describe(e)}`).join('\n'));

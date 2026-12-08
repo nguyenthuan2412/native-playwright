@@ -9,6 +9,11 @@ final class Playwright
         return new BrowserType();
     }
 
+    public static function selectors(): Selectors
+    {
+        return Selectors::instance();
+    }
+
     public static function setTestIdAttribute(string $name): void
     {
         Locator::$testIdAttribute = $name;

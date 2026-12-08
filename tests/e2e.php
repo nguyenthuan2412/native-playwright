@@ -635,6 +635,65 @@ function suite(): void
         $p->close();
     });
 
+
+    check('selectors.register custom engine', function () use ($browser) {
+        static $registered = false;
+        if (!$registered) {
+            Playwright::selectors()->register('tagx', '({ query(root, s) { return root.querySelector(s); }, queryAll(root, s) { return Array.from(root.querySelectorAll(s)); } })');
+            $registered = true;
+        }
+        $p = $browser->newPage();
+        $p->setContent('<section><b>one</b><b>two</b></section>');
+        eq($p->locator('tagx=b')->count(), 2);
+        eq($p->locator('section >> tagx=b')->last()->textContent(), 'two');
+        try {
+            Playwright::selectors()->register('css', '({})');
+            throw new RuntimeException('predefined name accepted');
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), 'predefined'));
+        }
+        $p->close();
+    });
+
+    check('launch: channel and env', function () {
+        try {
+            $exe = NativePlaywright\BrowserType::channelExecutable('chrome');
+            $b = Playwright::chromium()->launch(['channel' => 'chrome']);
+            ok($b->isConnected(), "launched $exe");
+            $b->close();
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), "'chrome' is not found"), $e->getMessage());
+        }
+        $env = getenv();
+        $env['TZ'] = 'Asia/Tokyo';
+        $b = Playwright::chromium()->launch(['env' => $env]);
+        $p = $b->newPage();
+        eq($p->evaluate('new Date(2020, 0, 1).getTimezoneOffset()'), -540);
+        $b->close();
+    });
+
+    check('page: locator handlers, logs, headersArray, describe', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<div id=overlay style="position:fixed;inset:0;background:#0008"><button id=close onclick="overlay.remove()">Accept cookies</button></div>'
+            . '<button id=go onclick="this.textContent=\'done\'">Go</button>'
+            . '<script>console.log("hello log"); setTimeout(() => { throw new Error("late error"); }, 0)</script>');
+        $p->addLocatorHandler($p->locator('#overlay'), fn($l) => $p->locator('#close')->click(), ['times' => 1]);
+        $p->locator('#go')->click(['timeout' => 5000]);
+        eq($p->locator('#go')->textContent(), 'done');
+        $p->waitForFunction('() => true');
+        ok(count(array_filter($p->consoleMessages(), fn($m) => $m->text() === 'hello log')) === 1, 'consoleMessages');
+        $p->waitForTimeout(100);
+        ok(count($p->pageErrors()) >= 1 && $p->pageErrors()[0]->message() === 'late error', 'pageErrors');
+        $resp = $p->goto(BASE . '/index.html');
+        $names = array_column($resp->headersArray(), 'name');
+        ok(in_array('Content-Type', $names, true) || in_array('content-type', $names, true), json_encode($names));
+        ok(count($p->requests()) >= 1);
+        eq((string)$p->locator('h1')->describe('main heading'), 'main heading');
+        $p->locator('h1')->highlight();
+        eq($p->workers(), []);
+        $p->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

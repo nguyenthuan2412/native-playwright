@@ -148,17 +148,19 @@ static void np_set_nonblock(int fd)
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 }
 
-/* {{{ static Pipe::spawn(string $executable, array $args = [], string $userDataDir = ''): static */
+/* {{{ static Pipe::spawn(string $executable, array $args = [], string $userDataDir = '', ?array $env = null): static
+ * $env: full environment for the browser as ['NAME' => 'value']; null inherits the current environment. */
 PHP_METHOD(NativePlaywright_Native_Pipe, spawn)
 {
     zend_string *exe, *udd = NULL;
-    HashTable *args = NULL;
+    HashTable *args = NULL, *env = NULL;
 
-    ZEND_PARSE_PARAMETERS_START(1, 3)
+    ZEND_PARSE_PARAMETERS_START(1, 4)
         Z_PARAM_STR(exe)
         Z_PARAM_OPTIONAL
         Z_PARAM_ARRAY_HT(args)
         Z_PARAM_STR(udd)
+        Z_PARAM_ARRAY_HT_OR_NULL(env)
     ZEND_PARSE_PARAMETERS_END();
 
     char *tmp_profile = NULL;
@@ -194,6 +196,30 @@ PHP_METHOD(NativePlaywright_Native_Pipe, spawn)
     }
     argv[ai] = NULL;
 
+    /* custom environment: "NAME=value" strings */
+    char **envp = environ;
+    zend_string **envkeep = NULL;
+    uint32_t nenv = env ? zend_hash_num_elements(env) : 0;
+    if (env) {
+        envp = ecalloc(nenv + 1, sizeof(char *));
+        envkeep = ecalloc(nenv + 1, sizeof(zend_string *));
+        uint32_t ei = 0;
+        zend_string *key;
+        zval *v;
+        ZEND_HASH_FOREACH_STR_KEY_VAL(env, key, v) {
+            if (!key) {
+                continue;
+            }
+            zend_string *val = zval_get_string(v);
+            zend_string *kv = zend_string_concat3(ZSTR_VAL(key), ZSTR_LEN(key), "=", 1, ZSTR_VAL(val), ZSTR_LEN(val));
+            zend_string_release(val);
+            envkeep[ei] = kv;
+            envp[ei++] = ZSTR_VAL(kv);
+        } ZEND_HASH_FOREACH_END();
+        envp[ei] = NULL;
+        nenv = ei;
+    }
+
     int in[2] = {-1, -1}, out[2] = {-1, -1};
     int err = 0;
     pid_t pid = -1;
@@ -228,7 +254,7 @@ PHP_METHOD(NativePlaywright_Native_Pipe, spawn)
         posix_spawnattr_setsigdefault(&at, &all);
         posix_spawnattr_setflags(&at, flags);
 
-        err = posix_spawn(&pid, argv[0], &fa, &at, argv, environ);
+        err = posix_spawn(&pid, argv[0], &fa, &at, argv, envp);
         posix_spawn_file_actions_destroy(&fa);
         posix_spawnattr_destroy(&at);
         close(in[0]);
@@ -244,6 +270,13 @@ PHP_METHOD(NativePlaywright_Native_Pipe, spawn)
     }
     efree(keep);
     efree(argv);
+    if (env) {
+        for (uint32_t i = 0; i < nenv; i++) {
+            zend_string_release(envkeep[i]);
+        }
+        efree(envkeep);
+        efree(envp);
+    }
 
     if (err != 0) {
         if (tmp_profile) {
@@ -413,6 +446,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_np_pipe_spawn, 0, 1, IS_STATIC, 
     ZEND_ARG_TYPE_INFO(0, executable, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, args, IS_ARRAY, 0, "[]")
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, userDataDir, IS_STRING, 0, "\"\"")
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, env, IS_ARRAY, 1, "null")
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_np_pipe_write, 0, 1, _IS_BOOL, 0)

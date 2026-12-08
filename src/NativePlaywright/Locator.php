@@ -28,7 +28,7 @@ final class Locator
 
     public function __toString(): string
     {
-        return 'Locator@' . $this->selector;
+        return $this->description !== '' ? $this->description : 'Locator@' . $this->selector;
     }
 
     // ------------------------------------------------------------ building
@@ -203,9 +203,14 @@ final class Locator
         return new FrameLocator($this->frame, $this->selector);
     }
 
+    private string $description = '';
+
+    /** Label used in error messages and __toString(). */
     public function describe(string $description): Locator
     {
-        return $this;
+        $l = new Locator($this->frame, $this->selector);
+        $l->description = $description;
+        return $l;
     }
 
     /** @return list<Locator> */
@@ -262,7 +267,7 @@ final class Locator
      * Retry $attempt until it returns ['ok' => value]; ['retry' => reason] means try again.
      * $attempt receives (Frame $frame, string $selector).
      */
-    private function retrying(string $api, array $options, \Closure $attempt): mixed
+    private function retrying(string $api, array $options, \Closure $attempt, bool $action = false): mixed
     {
         $timeout = $this->timeout($options);
         $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
@@ -271,6 +276,9 @@ final class Locator
         $i = 0;
         while (true) {
             try {
+                if ($action) {
+                    $page->runLocatorHandlers();
+                }
                 $r = $this->resolve();
                 if ($r === null) {
                     $last = 'waiting for frame';
@@ -326,7 +334,7 @@ final class Locator
             $r['box']['x'] = (float)$r['box']['x'] + $ox;
             $r['box']['y'] = (float)$r['box']['y'] + $oy;
             return ['ok' => $r];
-        });
+        }, true);
     }
 
     /** Read something from the (single, strict) element, waiting for it to exist. */
@@ -422,7 +430,7 @@ final class Locator
         $mode = (string)$this->retrying('locator.fill', $options, static function (Frame $f, string $sel) use ($value, $force): array {
             $r = $f->utilValue('__pwlite.fill(' . self::js($sel) . ', true, ' . self::js($value) . ', ' . self::js($force) . ')');
             return $r === 'retry' ? ['retry' => 'waiting for element to be visible, enabled and editable'] : ['ok' => (string)$r];
-        });
+        }, true);
         $page = $this->page();
         if ($mode === 'type') {
             if ($value === '') {
@@ -512,7 +520,7 @@ final class Locator
         $r = (array)$this->retrying('locator.selectOption', $options, static function (Frame $f, string $sel) use ($opts, $force): array {
             $v = $f->utilValue('__pwlite.selectOption(' . self::js($sel) . ', true, ' . self::js($opts) . ', ' . self::js($force) . ')');
             return $v === null ? ['retry' => 'waiting for element and option(s) to be available'] : ['ok' => $v];
-        });
+        }, true);
         $this->page()->afterAction();
         return $r;
     }
@@ -540,7 +548,7 @@ final class Locator
             $page->send('DOM.setFileInputFiles', ['files' => $paths, 'objectId' => $obj['objectId']]);
             $page->releaseObject((string)$obj['objectId']);
             return ['ok' => null];
-        });
+        }, true);
     }
 
     /** @return list<string> absolute paths */
@@ -598,8 +606,19 @@ final class Locator
         return $this->page()->screenshot($options);
     }
 
+    /** Draw an outline over the matching elements (debugging aid; removed on the next highlight() or navigation). */
     public function highlight(): void
     {
+        $r = $this->resolve();
+        if ($r === null) {
+            return;
+        }
+        [$f, $sel] = $r;
+        $f->utilValue('(() => { document.querySelectorAll("[data-pwlite-highlight]").forEach(e => e.remove());'
+            . ' for (const el of __pwlite.query(' . self::js($sel) . ')) { const r = el.getBoundingClientRect(); const d = document.createElement("div");'
+            . ' d.setAttribute("data-pwlite-highlight", ""); Object.assign(d.style, { position: "fixed", left: r.left + "px", top: r.top + "px",'
+            . ' width: r.width + "px", height: r.height + "px", outline: "2px solid #ff3b8d", background: "rgba(255,59,141,.15)",'
+            . ' zIndex: 2147483647, pointerEvents: "none" }); document.documentElement.appendChild(d); } return true; })()');
     }
 
     // ------------------------------------------------------------ queries

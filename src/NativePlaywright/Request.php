@@ -45,6 +45,18 @@ final class Request
         return Util::lowerHeaders($this->headers);
     }
 
+    /** @return list<array{name:string,value:string}> every header line (repeated headers stay separate) */
+    public function headersArray(): array
+    {
+        $out = [];
+        foreach ($this->headers as $k => $v) {
+            foreach (explode("\n", (string)$v) as $line) {
+                $out[] = ['name' => (string)$k, 'value' => $line];
+            }
+        }
+        return $out;
+    }
+
     public function allHeaders(): array
     {
         return $this->headers();
@@ -114,6 +126,18 @@ final class Request
     public function redirectedTo(): ?Request
     {
         return $this->redirectedTo;
+    }
+
+    /** The response if it has already been received, otherwise null. */
+    public function existingResponse(): ?Response
+    {
+        return $this->response;
+    }
+
+    /** Service worker that issued this request (requests from pages: null). */
+    public function serviceWorker(): mixed
+    {
+        return null;
     }
 
     /** null if not yet received / failed. Does not wait (use page->expectResponse for that). */

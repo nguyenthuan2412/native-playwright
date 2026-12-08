@@ -22,6 +22,15 @@ final class Page
     private array $bindings = [];
     /** @var list<Waiter> woken on any state change */
     private array $pokes = [];
+    /** @var list<ConsoleMessage> */
+    private array $consoleLog = [];
+    /** @var list<JSError> */
+    private array $errorLog = [];
+    /** @var list<Request> */
+    private array $requestLog = [];
+    /** @var list<array{0:Locator,1:\Closure,2:bool,3:int,4:int}> locator, handler, noWaitAfter, times, count */
+    private array $locatorHandlers = [];
+    private bool $runningLocatorHandler = false;
     private bool $closed = false;
     private bool $fetchEnabled = false;
     private bool $fileChooserIntercepted = false;
@@ -505,6 +514,10 @@ final class Page
                     $msg = $mm[2];
                 }
                 $err = new JSError($name, $msg, $desc);
+                $this->errorLog[] = $err;
+                if (count($this->errorLog) > 200) {
+                    array_shift($this->errorLog);
+                }
                 $this->emit('pageerror', $err);
                 $this->context->emitFromPage('weberror', $err);
                 break;
@@ -591,9 +604,6 @@ final class Page
 
     private function onConsole(array $p): void
     {
-        if ($this->listenerCount('console') === 0 && !$this->context->hasListeners('console')) {
-            return;
-        }
         $cid = (int)($p['executionContextId'] ?? 0);
         foreach ($this->frames as $f) {
             if ($f->utilContext === $cid && $cid !== 0) {
@@ -621,6 +631,10 @@ final class Page
         $loc = ['url' => (string)($frame0['url'] ?? ''), 'lineNumber' => (int)($frame0['lineNumber'] ?? 0), 'columnNumber' => (int)($frame0['columnNumber'] ?? 0)];
         $type = (string)$p['type'];
         $msg = new ConsoleMessage($this, $type === 'warning' ? 'warning' : $type, implode(' ', $texts), $values, $loc);
+        $this->consoleLog[] = $msg;
+        if (count($this->consoleLog) > 200) {
+            array_shift($this->consoleLog);
+        }
         $this->emitBoth('console', $msg);
     }
 
@@ -677,6 +691,10 @@ final class Page
             if (count($this->navRequests) > 8) {
                 array_shift($this->navRequests);
             }
+        }
+        $this->requestLog[] = $req;
+        if (count($this->requestLog) > 100) {
+            array_shift($this->requestLog);
         }
         $this->emitBoth('request', $req);
     }
@@ -885,6 +903,80 @@ final class Page
     }
 
     /** $script: JS source, or ['path' => file] / ['content' => js] */
+    /** Up to 200 most recent console messages. */
+    public function consoleMessages(): array
+    {
+        return $this->consoleLog;
+    }
+
+    /** Up to 200 most recent uncaught page errors. */
+    public function pageErrors(): array
+    {
+        return $this->errorLog;
+    }
+
+    /** Up to 100 most recent network requests. */
+    public function requests(): array
+    {
+        return $this->requestLog;
+    }
+
+    /** Dedicated web workers of this page. */
+    public function workers(): array
+    {
+        return [];
+    }
+
+    /** Playwright Inspector is not available: no-op. */
+    public function pause(): void
+    {
+    }
+
+    /**
+     * Run $handler whenever $locator (an overlay, cookie banner, ...) is visible before an action.
+     * options: noWaitAfter (bool, default false: wait until the overlay is hidden), times (int, 0 = unlimited)
+     */
+    public function addLocatorHandler(Locator $locator, \Closure $handler, array $options = []): void
+    {
+        $this->locatorHandlers[] = [$locator, $handler, (bool)($options['noWaitAfter'] ?? false), (int)($options['times'] ?? 0), 0];
+    }
+
+    public function removeLocatorHandler(Locator $locator): void
+    {
+        $this->locatorHandlers = array_values(array_filter(
+            $this->locatorHandlers,
+            static fn(array $h): bool => $h[0]->selector() !== $locator->selector()
+        ));
+    }
+
+    /** @internal called before each action attempt */
+    public function runLocatorHandlers(): void
+    {
+        if ($this->locatorHandlers === [] || $this->runningLocatorHandler) {
+            return;
+        }
+        $this->runningLocatorHandler = true;
+        try {
+            foreach ($this->locatorHandlers as $i => $h) {
+                [$loc, $fn, $noWaitAfter, $times] = $h;
+                if (!$loc->isVisible()) {
+                    continue;
+                }
+                $fn($loc);
+                $this->locatorHandlers[$i][4]++;
+                if (!$noWaitAfter) {
+                    $loc->waitFor(['state' => 'hidden']);
+                }
+                if ($times > 0 && $this->locatorHandlers[$i][4] >= $times) {
+                    unset($this->locatorHandlers[$i]);
+                }
+            }
+            $this->locatorHandlers = array_values($this->locatorHandlers);
+        } finally {
+            $this->runningLocatorHandler = false;
+        }
+    }
+
     public function addInitScript(string|array $script, mixed $arg = null): void
     {
         $this->send('Page.addScriptToEvaluateOnNewDocument', ['source' => BrowserContext::scriptSource($script, $arg)]);

@@ -12,9 +12,10 @@ final class Connection
     private int $nextId = 1;
     private bool $closed = false;
 
-    public function __construct(string $executable, array $args = [], string $userDataDir = '')
+    /** @param array<string,string>|null $env full environment for the browser (null = inherit) */
+    public function __construct(string $executable, array $args = [], string $userDataDir = '', ?array $env = null)
     {
-        $this->pipe = Pipe::spawn($executable, $args, $userDataDir);
+        $this->pipe = Pipe::spawn($executable, $args, $userDataDir, $env);
     }
 
     public function send(string $method, array $params = [], string $sessionId = ''): int

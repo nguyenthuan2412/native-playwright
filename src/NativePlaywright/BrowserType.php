@@ -123,7 +123,7 @@ final class BrowserType
     }
 
     /**
-     * options: executablePath, args, ignoreDefaultArgs (bool|list), headless, timeout (ms), downloadsPath,
+     * options: executablePath, channel (chrome|msedge|...), env (array, replaces the environment), args, ignoreDefaultArgs (bool|list), headless, timeout (ms), downloadsPath,
      *          proxy (['server','bypass']), chromiumSandbox, slowMo (ms), siteIsolation, swoole (bool, default auto)
      */
     public function launch(array $options = []): Browser
@@ -131,10 +131,44 @@ final class BrowserType
         return $this->start($options, '');
     }
 
+    /** Installed browser for a Playwright channel: chrome, chrome-beta, chrome-dev, chrome-canary, msedge, msedge-beta, msedge-dev, chromium */
+    public static function channelExecutable(string $channel): string
+    {
+        $mac = PHP_OS_FAMILY === 'Darwin';
+        $paths = match ($channel) {
+            'chrome' => $mac ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] : ['/opt/google/chrome/chrome'],
+            'chrome-beta' => $mac ? ['/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta'] : ['/opt/google/chrome-beta/chrome'],
+            'chrome-dev' => $mac ? ['/Applications/Google Chrome Dev.app/Contents/MacOS/Google Chrome Dev'] : ['/opt/google/chrome-unstable/chrome'],
+            'chrome-canary' => $mac ? ['/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary'] : [],
+            'msedge' => $mac ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'] : ['/opt/microsoft/msedge/msedge'],
+            'msedge-beta' => $mac ? ['/Applications/Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta'] : ['/opt/microsoft/msedge-beta/msedge'],
+            'msedge-dev' => $mac ? ['/Applications/Microsoft Edge Dev.app/Contents/MacOS/Microsoft Edge Dev'] : ['/opt/microsoft/msedge-dev/msedge'],
+            'chromium', 'chromium-headless-shell' => [(new BrowserType())->executablePath()],
+            default => throw new Exception("Unsupported browser channel \"$channel\""),
+        };
+        foreach ($paths as $p) {
+            if (is_file($p) && is_executable($p)) {
+                return $p;
+            }
+        }
+        throw new Exception("Chromium distribution '$channel' is not found" . ($paths !== [] ? ' at ' . implode(', ', $paths) : ' on this platform'));
+    }
+
     private function start(array $options, string $userDataDir): Browser
     {
-        $exe = (string)($options['executablePath'] ?? $this->executablePath());
-        $conn = new Connection($exe, $this->buildArgs($options), $userDataDir);
+        $exe = isset($options['executablePath'])
+            ? (string)$options['executablePath']
+            : (isset($options['channel']) ? self::channelExecutable((string)$options['channel']) : $this->executablePath());
+        $env = null;
+        if (isset($options['env'])) {
+            $env = [];
+            foreach ((array)$options['env'] as $k => $v) {
+                if ($v !== null && $v !== false) {
+                    $env[(string)$k] = (string)$v;
+                }
+            }
+        }
+        $conn = new Connection($exe, $this->buildArgs($options), $userDataDir, $env);
         $swoole = $options['swoole'] ?? (extension_loaded('swoole') && \Swoole\Coroutine::getCid() > 0);
         $t = $swoole ? new SwooleTransport($conn) : new BlockingTransport($conn);
         $browser = new Browser($t, $conn, $options);
