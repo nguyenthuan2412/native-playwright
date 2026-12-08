@@ -111,12 +111,43 @@ PHP_FUNCTION(np_autoload)
 }
 /* }}} */
 
+/* {{{ NativePlaywright\expect(mixed $actual, string $message = ''): object
+ * Functions can't be autoloaded, so this lives in C and forwards to the PHP library. */
+PHP_FUNCTION(np_expect)
+{
+    zval *actual;
+    zend_string *message = NULL;
+    ZEND_PARSE_PARAMETERS_START(1, 2)
+        Z_PARAM_ZVAL(actual)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_STR(message)
+    ZEND_PARSE_PARAMETERS_END();
+
+    zval fn, args[2];
+    ZVAL_STRING(&fn, "NativePlaywright\\Expect::that");
+    ZVAL_COPY_VALUE(&args[0], actual);
+    if (message) {
+        ZVAL_STR(&args[1], message);
+    } else {
+        ZVAL_EMPTY_STRING(&args[1]);
+    }
+    call_user_function(NULL, NULL, &fn, return_value, 2, args);
+    zval_ptr_dtor(&fn);
+}
+/* }}} */
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_np_autoload, 0, 1, IS_VOID, 0)
     ZEND_ARG_TYPE_INFO(0, class, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_np_expect, 0, 1, IS_OBJECT, 0)
+    ZEND_ARG_TYPE_INFO(0, actual, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, message, IS_STRING, 0, "\"\"")
+ZEND_END_ARG_INFO()
+
 static const zend_function_entry np_functions[] = {
     ZEND_NS_NAMED_FE("NativePlaywright\\Native", autoload, ZEND_FN(np_autoload), arginfo_np_autoload)
+    ZEND_NS_NAMED_FE("NativePlaywright", expect, ZEND_FN(np_expect), arginfo_np_expect)
     PHP_FE_END
 };
 

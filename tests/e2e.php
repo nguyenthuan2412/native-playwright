@@ -9,6 +9,9 @@ use NativePlaywright\Request;
 use NativePlaywright\Dialog;
 use NativePlaywright\ConsoleMessage;
 use NativePlaywright\TimeoutError;
+use NativePlaywright\Expect;
+use NativePlaywright\ExpectError;
+use function NativePlaywright\expect;
 
 const BASE = 'http://127.0.0.1:8001';
 
@@ -406,6 +409,160 @@ function suite(): void
         } catch (NativePlaywright\Exception $e) {
             ok(str_contains($e->getMessage(), 'ERR_CONNECTION_REFUSED'), $e->getMessage());
         }
+    });
+
+
+    check('expect: locator state matchers', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<button id=b>Go</button><button id=d disabled>No</button><div id=h hidden>x</div>'
+            . '<input id=c type=checkbox checked><input id=i value="v1"><input id=e><input id=ro readonly value=r>'
+            . '<div id=far style="margin-top:3000px">far</div>');
+        expect($p->locator('#b'))->toBeVisible();
+        expect($p->locator('#h'))->toBeHidden();
+        expect($p->locator('#missing'))->toBeHidden();
+        expect($p->locator('#b'))->toBeEnabled();
+        expect($p->locator('#d'))->toBeDisabled();
+        expect($p->locator('#c'))->toBeChecked();
+        expect($p->locator('#c'))->not()->toBeChecked(['checked' => false]);
+        expect($p->locator('#i'))->toBeEditable();
+        expect($p->locator('#ro'))->not()->toBeEditable();
+        expect($p->locator('#e'))->toBeEmpty();
+        expect($p->locator('#b'))->toBeAttached();
+        expect($p->locator('#nope'))->toBeAttached(['attached' => false]);
+        expect($p->locator('#b'))->toBeInViewport();
+        expect($p->locator('#far'))->not()->toBeInViewport();
+        $p->locator('#e')->focus();
+        expect($p->locator('#e'))->toBeFocused();
+        $p->close();
+    });
+
+    check('expect: locator content matchers', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<h1 id=t class="big  title" style="color: rgb(255, 0, 0)" data-x="1">  Hello   World </h1>'
+            . '<ul><li>One</li><li>Two</li><li>Three</li></ul>'
+            . '<select id=s multiple><option value=a selected>A</option><option value=b selected>B</option><option value=c>C</option></select>'
+            . '<input id=n aria-describedby=hint aria-invalid=true aria-errormessage=err><span id=hint>Your name</span><span id=err>Required</span>'
+            . '<label for=n>Name</label>');
+        $h = $p->locator('#t');
+        expect($h)->toHaveText('Hello World');
+        expect($h)->toHaveText('/hello/i');
+        expect($h)->toHaveText('hello world', ['ignoreCase' => true]);
+        expect($h)->toContainText('World');
+        expect($h)->not()->toHaveText('Hello');
+        expect($p->locator('li'))->toHaveText(['One', 'Two', 'Three']);
+        expect($p->locator('li'))->toContainText(['On', 'Tw', 'Th']);
+        expect($p->locator('li'))->toHaveCount(3);
+        expect($h)->toHaveAttribute('data-x', '1');
+        expect($h)->toHaveAttribute('data-x');
+        expect($h)->not()->toHaveAttribute('data-y');
+        expect($h)->toHaveClass('big title');
+        expect($h)->toHaveClass('/title/');
+        expect($h)->toContainClass('title');
+        expect($h)->toHaveCSS('color', 'rgb(255, 0, 0)');
+        expect($h)->toHaveId('t');
+        expect($h)->toHaveRole('heading');
+        expect($h)->toHaveJSProperty('tagName', 'H1');
+        expect($p->locator('#s'))->toHaveValues(['a', 'b']);
+        $p->locator('#n')->fill('x');
+        expect($p->locator('#n'))->toHaveValue('x');
+        expect($p->locator('#n'))->toHaveAccessibleName('Name');
+        expect($p->locator('#n'))->toHaveAccessibleDescription('Your name');
+        expect($p->locator('#n'))->toHaveAccessibleErrorMessage('Required');
+        expect($p->locator('ul'))->toMatchAriaSnapshot("- list:\n  - listitem: One\n  - listitem: /Th.*/");
+        expect($p->locator('body'))->toMatchAriaSnapshot('- heading "Hello World" [level=1]');
+        $p->close();
+    });
+
+    check('expect: retries until the page catches up', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<div id=s>loading</div><script>setTimeout(() => { s.textContent = "ready"; document.title = "Done"; }, 400)</script>');
+        expect($p->locator('#s'))->toHaveText('ready');
+        expect($p)->toHaveTitle('Done');
+        $p->close();
+    });
+
+    check('expect: failures, messages, soft, timeout', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<p>actual text</p>');
+        $t0 = microtime(true);
+        try {
+            expect($p->locator('p'), 'custom message')->toHaveText('expected text', ['timeout' => 300]);
+            throw new RuntimeException('no failure');
+        } catch (ExpectError $e) {
+            $m = $e->getMessage();
+            ok(str_contains($m, 'custom message') && str_contains($m, 'toHaveText') && str_contains($m, '"expected text"')
+                && str_contains($m, '"actual text"') && str_contains($m, 'Timeout: 300ms'), $m);
+        }
+        ok(microtime(true) - $t0 < 2, 'timeout honoured');
+        try {
+            expect($p->locator('p'))->not()->toBeVisible(['timeout' => 100]);
+            throw new RuntimeException('no failure');
+        } catch (ExpectError $e) {
+            ok(str_contains($e->getMessage(), '.not.toBeVisible'), $e->getMessage());
+        }
+        Expect::clearSoftErrors();
+        Expect::soft($p->locator('p'))->toHaveText('nope', ['timeout' => 100]);
+        Expect::soft($p->locator('p'))->toHaveText('actual text');
+        eq(count(Expect::softErrors()), 1);
+        try {
+            Expect::assertNoSoftErrors();
+            throw new RuntimeException('no failure');
+        } catch (ExpectError $e) {
+            ok(str_contains($e->getMessage(), '1 soft assertion(s) failed'));
+        }
+        eq(Expect::softErrors(), []);
+        $p->close();
+    });
+
+    check('expect: page, response, generic, poll', function () use ($page) {
+        $r = $page->goto('/index.html');
+        expect($r)->toBeOK();
+        expect($page)->toHaveURL(BASE . '/index.html');
+        expect($page)->toHaveURL('/index\.html$/');
+        expect($page)->toHaveURL(fn(string $u) => str_ends_with($u, '/index.html'));
+        expect($page)->toHaveTitle('/Fix/');
+        expect(1 + 1)->toBe(2);
+        expect(['a' => 1, 'b' => [1, 2]])->toEqual(['b' => [1, 2], 'a' => 1]);
+        expect([1, 2, 3])->toContain(2);
+        expect('hello world')->toContain('world');
+        expect('hello')->toMatch('/^h.l+o$/');
+        expect(['x' => ['y' => 5, 'z' => 1]])->toMatchObject(['x' => ['y' => 5]]);
+        expect(['x' => ['y' => 5]])->toHaveProperty('x.y', 5);
+        expect([1, 2])->toHaveLength(2);
+        expect(0.1 + 0.2)->toBeCloseTo(0.3);
+        expect(null)->toBeNull();
+        expect(fn() => throw new LogicException('boom'))->toThrow('boom');
+        expect(3)->not()->toBeGreaterThan(5);
+        $n = 0;
+        Expect::poll(function () use (&$n) { return ++$n; })->toBe(3);
+        eq($n, 3);
+    });
+
+    check('expect: toHaveScreenshot baseline, match, mismatch', function () use ($browser) {
+        $dir = sys_get_temp_dir() . '/np-shots-' . getmypid();
+        @mkdir($dir);
+        $path = "$dir/box.png";
+        @unlink($path);
+        $p = $browser->newPage(['viewport' => ['width' => 200, 'height' => 120]]);
+        $p->setContent('<div style="width:80px;height:40px;background:#08f"></div>');
+        try {
+            expect($p)->toHaveScreenshot('', ['path' => $path]);
+            throw new RuntimeException('first run should fail and write the baseline');
+        } catch (ExpectError $e) {
+            ok(str_contains($e->getMessage(), 'baseline did not exist') && is_file($path), $e->getMessage());
+        }
+        expect($p)->toHaveScreenshot('', ['path' => $path]);
+        $p->setContent('<div style="width:80px;height:40px;background:#f80"></div>');
+        try {
+            expect($p)->toHaveScreenshot('', ['path' => $path, 'timeout' => 1000]);
+            throw new RuntimeException('changed page should not match');
+        } catch (ExpectError $e) {
+            ok(str_contains($e->getMessage(), 'toHaveScreenshot') && is_file("$dir/box-actual.png"), $e->getMessage());
+        }
+        expect($p)->not()->toHaveScreenshot('', ['path' => $path, 'timeout' => 1000]);
+        expect($p->locator('div'))->toHaveScreenshot('', ['path' => "$dir/div.png", 'update' => true]);
+        expect($p->locator('div'))->toHaveScreenshot('', ['path' => "$dir/div.png"]);
+        $p->close();
     });
 
     check('CDP session', function () use ($page) {

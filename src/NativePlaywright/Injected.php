@@ -485,7 +485,7 @@ const api = {
         el.dispatchEvent(new C(type, i)); return true;
       }
       case 'isFileInput': return el.nodeName === 'INPUT' && el.type === 'file';
-      case 'ariaSnapshot': return snapshot(el, 0);
+      case 'ariaSnapshot': return ariaRender(ariaTree(el), 0);
     }
     throw new Error('unknown op ' + op);
   },
@@ -500,7 +500,194 @@ const api = {
       await new Promise(r => setTimeout(r, 16));
     }
   },
+  // expect() matchers: one evaluation, returns { pass, received }. Retrying happens in PHP.
+  async expect(sel, op, o) {
+    const els = query(sel);
+    const one = () => {
+      if (els.length > 1) throw new Error(`strict mode violation: "${sel}" resolved to ${els.length} elements:\n` + els.slice(0, 10).map((e, i) => `    ${i + 1}) ${describe(e)}`).join('\n'));
+      return els[0] || null;
+    };
+    const missing = { pass: false, received: '<element(s) not found>', missing: true };
+    const text = e => o.useInnerText ? (e.innerText ?? '') : elementText(e, new Map());
+    const listMatch = (values, ms) => values.length === ms.length && ms.every((m, i) => expectMatch(m, values[i]));
+    switch (op) {
+      case 'attached': { const e = one(); return { pass: !!e, received: e ? 'attached' : 'detached' }; }
+      case 'visible': { const e = one(); const v = !!e && isVisible(e); return { pass: v, received: v ? 'visible' : (e ? 'hidden' : '<element not found>') }; }
+      case 'count': return { pass: els.length === o.expected, received: els.length };
+    }
+    if (o.list) {
+      if (!els.length && o.expected.length) return missing;
+      let values;
+      if (op === 'text' || op === 'containText') values = els.map(text);
+      else if (op === 'class') values = els.map(e => e.getAttribute('class') || '');
+      else throw new Error('list form not supported for ' + op);
+      const ms = o.expected.map(m => op === 'containText' ? { ...m, substring: true } : m);
+      return { pass: listMatch(values, ms), received: values };
+    }
+    const e = one();
+    if (!e) return missing;
+    switch (op) {
+      case 'enabled': { const d = isDisabled(e); return { pass: !d, received: d ? 'disabled' : 'enabled' }; }
+      case 'editable': { const v = isEditableEl(e); return { pass: v, received: v ? 'editable' : 'readonly' }; }
+      case 'checked': {
+        let s; try { s = checkedState(e); } catch (err) { return { pass: false, received: 'not a checkbox or radio' }; }
+        const want = o.indeterminate ? 'mixed' : (o.checked === false ? false : true);
+        return { pass: s === want, received: s === 'mixed' ? 'indeterminate' : s ? 'checked' : 'unchecked' };
+      }
+      case 'empty': {
+        const v = ['INPUT', 'TEXTAREA'].includes(e.nodeName) ? !e.value : !norm(e.textContent);
+        return { pass: v, received: v ? 'empty' : 'not empty' };
+      }
+      case 'focused': {
+        let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+        return { pass: a === e, received: a === e ? 'focused' : 'not focused' };
+      }
+      case 'inViewport': {
+        const ratio = await new Promise(r => { const io = new IntersectionObserver(en => { r(en[0].intersectionRatio); io.disconnect(); }); io.observe(e); });
+        const min = o.ratio || 0;
+        const pass = min > 0 ? ratio >= min : ratio > 0;
+        return { pass, received: 'intersection ratio ' + Math.round(ratio * 100) / 100 };
+      }
+      case 'text': case 'containText': {
+        const t = text(e);
+        return { pass: expectMatch(op === 'containText' ? { ...o.expected, substring: true } : o.expected, t), received: t };
+      }
+      case 'value': {
+        if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(e.nodeName)) throw new Error('Not an input element');
+        return { pass: expectMatch(o.expected, e.value), received: e.value };
+      }
+      case 'values': {
+        if (e.nodeName !== 'SELECT' || !e.multiple) throw new Error('Not a select element with a multiple attribute');
+        const v = [...e.selectedOptions].map(x => x.value);
+        return { pass: listMatch(v, o.expected), received: v };
+      }
+      case 'attribute': {
+        const v = e.getAttribute(o.name);
+        if (o.expected === undefined || o.expected === null) return { pass: v !== null, received: v === null ? 'no attribute' : 'has attribute' };
+        return { pass: v !== null && expectMatch(o.expected, v), received: v };
+      }
+      case 'class': { const v = e.getAttribute('class') || ''; return { pass: expectMatch(o.expected, v), received: v }; }
+      case 'containClass': {
+        const have = new Set((e.getAttribute('class') || '').split(/\s+/).filter(Boolean));
+        return { pass: o.expected.every(c => have.has(c)), received: [...have].join(' ') };
+      }
+      case 'css': { const v = getComputedStyle(e).getPropertyValue(o.name); return { pass: expectMatch(o.expected, v), received: v }; }
+      case 'id': { const v = e.id; return { pass: expectMatch(o.expected, v), received: v }; }
+      case 'jsProperty': {
+        const v = e[o.name];
+        let json; try { json = JSON.stringify(v === undefined ? null : v); } catch (err) { json = String(v); }
+        return { pass: json === JSON.stringify(o.expected), received: v === undefined ? null : JSON.parse(json ?? 'null') };
+      }
+      case 'role': { const v = getRole(e) || ''; return { pass: expectMatch(o.expected, v), received: v }; }
+      case 'accessibleName': { const v = accessibleName(e); return { pass: expectMatch(o.expected, v), received: v }; }
+      case 'accessibleDescription': {
+        let v = '';
+        const ids = e.getAttribute('aria-describedby');
+        if (ids) v = ids.split(/\s+/).map(id => { const t = document.getElementById(id); return t ? textAlt(t) : ''; }).join(' ');
+        if (!norm(v)) v = e.getAttribute('aria-description') || '';
+        if (!norm(v) && e.getAttribute('aria-label')) v = e.getAttribute('title') || '';
+        v = norm(v);
+        return { pass: expectMatch(o.expected, v), received: v };
+      }
+      case 'accessibleErrorMessage': {
+        let v = '';
+        if (e.getAttribute('aria-invalid') === 'true' || (e.validity && !e.validity.valid)) {
+          const ids = e.getAttribute('aria-errormessage');
+          if (ids) v = norm(ids.split(/\s+/).map(id => { const t = document.getElementById(id); return t ? textAlt(t) : ''; }).join(' '));
+        }
+        return { pass: expectMatch(o.expected, v), received: v };
+      }
+      case 'ariaSnapshot': {
+        const actual = ariaTree(e);
+        const tmpl = parseAriaTemplate(o.template);
+        return { pass: ariaMatchList(tmpl, actual), received: ariaRender(actual, 0) };
+      }
+    }
+    throw new Error('unknown expect op ' + op);
+  },
 };
+// expected value descriptor: { regex: source, flags } | { string, ignoreCase, substring, normalize }
+function expectMatch(m, actual) {
+  actual = actual == null ? '' : String(actual);
+  if (m.regex !== undefined) { const re = new RegExp(m.regex, m.flags || ''); return re.test(actual); }
+  let a = actual, x = m.string;
+  if (m.normalize !== false) { a = norm(a); x = norm(x); }
+  if (m.ignoreCase) { a = a.toLowerCase(); x = x.toLowerCase(); }
+  return m.substring ? a.includes(x) : a === x;
+}
+// ---------------------------------------------------------------- ARIA snapshot (YAML-like template)
+function ariaTree(el) {
+  if (el.nodeType === 1 && isAriaHidden(el)) return [];
+  const kids = [];
+  for (const c of el.children) kids.push(...ariaTree(c));
+  if (el.shadowRoot) for (const c of el.shadowRoot.children) kids.push(...ariaTree(c));
+  const role = getRole(el);
+  if (!role || role === 'presentation' || role === 'generic' || role === 'none') return kids;
+  const node = { role, name: accessibleName(el), children: kids, text: norm(el.innerText ?? el.textContent ?? '') };
+  for (const p of ['checked', 'disabled', 'expanded', 'level', 'pressed', 'selected']) {
+    const v = roleProp(el, p);
+    if (v !== undefined && v !== false) node[p] = v;
+  }
+  return [node];
+}
+function ariaRender(nodes, depth) {
+  let s = '';
+  for (const n of nodes) {
+    let line = '  '.repeat(depth) + '- ' + n.role + (n.name ? ' ' + JSON.stringify(n.name) : '');
+    for (const p of ['checked', 'disabled', 'expanded', 'level', 'pressed', 'selected']) {
+      if (n[p] === true) line += ` [${p}]`; else if (n[p] !== undefined) line += ` [${p}=${n[p]}]`;
+    }
+    if (!n.children.length && n.text && n.text !== n.name) line += ': ' + JSON.stringify(n.text);
+    s += line + (n.children.length ? ':' : '') + '\n' + ariaRender(n.children, depth + 1);
+  }
+  return s;
+}
+function parseAriaValue(s) {
+  s = s.trim();
+  if (!s) return null;
+  const rm = /^\/(.*)\/([a-z]*)$/.exec(s);
+  if (rm) return { regex: rm[1], flags: rm[2] };
+  if (s[0] === '"') { try { return { string: JSON.parse(s) }; } catch (e) {} }
+  return { string: s };
+}
+function parseAriaTemplate(src) {
+  const root = { children: [] }; const stack = [{ indent: -1, node: root }];
+  for (const raw of src.split('\n')) {
+    if (!raw.trim()) continue;
+    const indent = raw.length - raw.trimStart().length;
+    let line = raw.trim();
+    if (!line.startsWith('- ')) continue;
+    line = line.slice(2);
+    const m = /^([a-zA-Z]+)\s*((?:"(?:[^"\\]|\\.)*")|(?:\/(?:[^\/\\]|\\.)*\/[a-z]*))?\s*((?:\[[^\]]*\]\s*)*)(?::\s*(.*))?$/.exec(line);
+    if (!m) continue;
+    const node = { role: m[1], name: m[2] ? parseAriaValue(m[2]) : null, children: [], attrs: {}, text: m[4] ? parseAriaValue(m[4]) : null };
+    for (const a of (m[3] || '').matchAll(/\[([a-z]+)(?:=([^\]]*))?\]/g)) {
+      const v = a[2] === undefined ? true : a[2] === 'true' ? true : a[2] === 'false' ? false : /^\d+$/.test(a[2]) ? +a[2] : a[2];
+      node.attrs[a[1]] = v;
+    }
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+    stack[stack.length - 1].node.children.push(node);
+    stack.push({ indent, node });
+  }
+  return root.children;
+}
+function ariaMatchNode(t, n) {
+  if (t.role !== n.role) return false;
+  if (t.name && !expectMatch({ ...t.name, normalize: true }, n.name)) return false;
+  for (const k in t.attrs) if ((n[k] ?? false) !== t.attrs[k]) return false;
+  if (t.text && !expectMatch({ ...t.text, normalize: true }, n.text)) return false;
+  return ariaMatchList(t.children, n.children);
+}
+// template nodes must match actual nodes in order; unmentioned actual nodes are allowed (partial match)
+function ariaMatchList(tmpl, nodes) {
+  let i = 0;
+  for (const t of tmpl) {
+    while (i < nodes.length && !ariaMatchNode(t, nodes[i])) i++;
+    if (i === nodes.length) return false;
+    i++;
+  }
+  return true;
+}
 function snapshot(el, depth) {
   const role = getRole(el); let out = '';
   const pad = '  '.repeat(depth);

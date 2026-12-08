@@ -697,6 +697,28 @@ final class Locator
         return ['x' => (float)$box['x'] + $ox, 'y' => (float)$box['y'] + $oy, 'width' => (float)$box['width'], 'height' => (float)$box['height']];
     }
 
+    /**
+     * @internal used by LocatorAssertions: evaluate one matcher once.
+     * @return array{pass:bool, received:mixed, missing?:bool}
+     */
+    public function expectState(string $op, array $opts): array
+    {
+        try {
+            $r = $this->resolve();
+            if ($r === null) {
+                return ['pass' => false, 'received' => '<frame not attached>', 'missing' => true];
+            }
+            [$f, $sel] = $r;
+            $v = $f->utilValue('__pwlite.expect(' . self::js($sel) . ', ' . self::js($op) . ', ' . self::js((object)$opts) . ')');
+            return is_array($v) ? $v : ['pass' => false, 'received' => $v];
+        } catch (Exception $e) {
+            if (Frame::isContextLost($e->getMessage())) {
+                return ['pass' => false, 'received' => '<navigating>', 'missing' => true];
+            }
+            throw $e;
+        }
+    }
+
     public function ariaSnapshot(array $options = []): string
     {
         return (string)$this->read('locator.ariaSnapshot', 'ariaSnapshot', null, $options);
