@@ -1030,6 +1030,9 @@ static const char np_src_7[] =
     "            $calls[] = ['Browser.grantPermissions', $this->permissionParams((array)$o['permissions'], '')];\n"
     "        }\n"
     "        $this->t->callMany($calls, '', true);\n"
+    "        if (isset($o['recordHar'])) {\n"
+    "            $this->hars[] = new Har((array)$o['recordHar'], $this->baseURL());\n"
+    "        }\n"
     "        if (($o['serviceWorkers'] \077\077 'allow') === 'block') {\n"
     "            $this->initScripts[] = '(() => { if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new DOMException(\"Service workers are blocked\", \"SecurityError\")); } })()';\n"
     "        }\n"
@@ -1112,6 +1115,33 @@ static const char np_src_7[] =
     "\n"
     "    private \077APIRequestContext $request = null;\n"
     "    private \077Clock $clock = null;\n"
+    "    /** @var list<Har> */\n"
+    "    private array $hars = [];\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function harRecorders(): array\n"
+    "    {\n"
+    "        return $this->hars;\n"
+    "    }\n"
+    "\n"
+    "    /**\n"
+    "     * Serve requests from a HAR file. options: url (filter), notFound ('abort'|'fallback'),\n"
+    "     * update (bool: record real traffic into the HAR instead, written on close), updateContent, updateMode\n"
+    "     */\n"
+    "    public function routeFromHAR(string $har, array $options = []): void\n"
+    "    {\n"
+    "        if (!empty($options['update'])) {\n"
+    "            $this->hars[] = new Har(['path' => $har, 'content' => $options['updateContent'] \077\077 null, 'mode' => $options['updateMode'] \077\077 'minimal', 'urlFilter' => $options['url'] \077\077 null], $this->baseURL());\n"
+    "            return;\n"
+    "        }\n"
+    "        $this->route($options['url'] \077\077 '**/*', Har::router($har, $options));\n"
+    "    }\n"
+    "\n"
+    "    /** @internal page-level variant */\n"
+    "    public function addHarRecorder(Har $h): void\n"
+    "    {\n"
+    "        $this->hars[] = $h;\n"
+    "    }\n"
     "    private string $clockScript = '';\n"
     "\n"
     "    /** Fake time for every page of this context. */\n"
@@ -1599,6 +1629,13 @@ static const char np_src_7[] =
     "            return;\n"
     "        }\n"
     "        $this->closed = true;\n"
+    "        foreach ($this->hars as $har) {\n"
+    "            $deadline = microtime(true) + 10;\n"
+    "            while ($har->pending > 0 && microtime(true) < $deadline) {\n"
+    "                $this->t->sleep(0.01);\n"
+    "            }\n"
+    "            $har->save();\n"
+    "        }\n"
     "        if ($this->isDefault) {\n"
     "            $this->browser->close();\n"
     "        } else {\n"
@@ -4013,6 +4050,279 @@ static const char np_src_25[] =
     "namespace NativePlaywright;\n"
     "\n"
     "/**\n"
+    " * HAR 1.2 recording (context option recordHar, routeFromHAR(update: true)) and replay (routeFromHAR).\n"
+    " * A path ending in .zip stores the HAR plus response bodies as separate files (content \"attach\", needs ext-zip).\n"
+    " */\n"
+    "final class Har\n"
+    "{\n"
+    "    /** @var list<array> */\n"
+    "    private array $entries = [];\n"
+    "    /** @var array<string, array> pageref => page entry */\n"
+    "    private array $pages = [];\n"
+    "    /** @var array<string, string> attachment file => body */\n"
+    "    private array $attachments = [];\n"
+    "    private int $pageSeq = 0;\n"
+    "    /** @internal recordings still fetching their body */\n"
+    "    public int $pending = 0;\n"
+    "\n"
+    "    /**\n"
+    "     * options: path, content ('embed'|'attach'|'omit'), mode ('full'|'minimal'), urlFilter (glob, \"/regex/\" or Closure)\n"
+    "     */\n"
+    "    public function __construct(private array $options, private string $baseURL = '')\n"
+    "    {\n"
+    "        if (!isset($this->options['content'])) {\n"
+    "            $this->options['content'] = str_ends_with((string)$options['path'], '.zip') \077 'attach' : 'embed';\n"
+    "        }\n"
+    "        if (!empty($options['omitContent'])) {\n"
+    "            $this->options['content'] = 'omit';\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    private static function iso(float $t): string\n"
+    "    {\n"
+    "        $dt = \\DateTime::createFromFormat('U.u', sprintf('%.6F', $t));\n"
+    "        return $dt === false \077 gmdate('Y-m-d\\TH:i:s.000\\Z') : $dt->setTimezone(new \\DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s.v\\Z');\n"
+    "    }\n"
+    "\n"
+    "    public function pageRef(Page $page): string\n"
+    "    {\n"
+    "        $id = spl_object_id($page);\n"
+    "        $key = 'page@' . $id;\n"
+    "        if (!isset($this->pages[$key])) {\n"
+    "            $this->pages[$key] = [\n"
+    "                'startedDateTime' => self::iso(microtime(true)),\n"
+    "                'id' => 'page@' . (++$this->pageSeq),\n"
+    "                'title' => '',\n"
+    "                'pageTimings' => ['onContentLoad' => -1, 'onLoad' => -1],\n"
+    "            ];\n"
+    "        }\n"
+    "        return $this->pages[$key]['id'];\n"
+    "    }\n"
+    "\n"
+    "    /** @internal called by Page when a request is done */\n"
+    "    public function record(Page $page, Request $req): void\n"
+    "    {\n"
+    "        if (isset($this->options['_page']) && $this->options['_page'] !== spl_object_id($page)) {\n"
+    "            return;\n"
+    "        }\n"
+    "        $filter = $this->options['urlFilter'] \077\077 null;\n"
+    "        if ($filter !== null && !Util::urlMatches($filter, $req->url(), $this->baseURL)) {\n"
+    "            return;\n"
+    "        }\n"
+    "        $resp = $req->response();\n"
+    "        $minimal = ($this->options['mode'] \077\077 'full') === 'minimal';\n"
+    "        $query = [];\n"
+    "        parse_str((string)parse_url($req->url(), PHP_URL_QUERY), $q);\n"
+    "        foreach ($q as $k => $v) {\n"
+    "            $query[] = ['name' => (string)$k, 'value' => is_array($v) \077 json_encode($v) : (string)$v];\n"
+    "        }\n"
+    "        $reqHeaders = $req->headersArray();\n"
+    "        $request = [\n"
+    "            'method' => $req->method(),\n"
+    "            'url' => $req->url(),\n"
+    "            'httpVersion' => 'HTTP/1.1',\n"
+    "            'cookies' => [],\n"
+    "            'headers' => $reqHeaders,\n"
+    "            'queryString' => $query,\n"
+    "            'headersSize' => -1,\n"
+    "            'bodySize' => strlen((string)$req->postData()),\n"
+    "        ];\n"
+    "        if ($req->postData() !== null && $req->postData() !== '') {\n"
+    "            $request['postData'] = ['mimeType' => (string)($req->headerValue('content-type') \077\077 ''), 'text' => (string)$req->postData()];\n"
+    "        }\n"
+    "        $content = ['size' => 0, 'mimeType' => 'x-unknown'];\n"
+    "        $status = 0;\n"
+    "        $statusText = '';\n"
+    "        $respHeaders = [];\n"
+    "        $redirect = '';\n"
+    "        if ($resp !== null) {\n"
+    "            $status = $resp->status();\n"
+    "            $statusText = $resp->statusText();\n"
+    "            $respHeaders = $resp->headersArray();\n"
+    "            $redirect = (string)($resp->headerValue('location') \077\077 '');\n"
+    "            $mime = (string)($resp->headerValue('content-type') \077\077 'x-unknown');\n"
+    "            $content = ['size' => $resp->encodedLength, 'mimeType' => $mime];\n"
+    "            if (($this->options['content'] \077\077 'embed') !== 'omit' && $req->redirectedTo() === null && $req->failure() === null && $status !== 204 && !($status >= 300 && $status < 400)) {\n"
+    "                try {\n"
+    "                    $body = $resp->body();\n"
+    "                    $content['size'] = strlen($body);\n"
+    "                    if ($this->options['content'] === 'attach') {\n"
+    "                        $file = sha1($body) . '.' . (self::extension($mime));\n"
+    "                        $this->attachments[$file] = $body;\n"
+    "                        $content['_file'] = $file;\n"
+    "                    } elseif (self::isText($mime)) {\n"
+    "                        $content['text'] = $body;\n"
+    "                    } else {\n"
+    "                        $content['text'] = base64_encode($body);\n"
+    "                        $content['encoding'] = 'base64';\n"
+    "                    }\n"
+    "                } catch (\\Throwable $e) {\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        $time = $req->endTime > 0 \077 ($req->endTime - $req->startTime) * 1000 : 0;\n"
+    "        $entry = [\n"
+    "            'startedDateTime' => self::iso($req->startTime),\n"
+    "            'time' => round($time, 3),\n"
+    "            'request' => $request,\n"
+    "            'response' => [\n"
+    "                'status' => $status,\n"
+    "                'statusText' => $statusText,\n"
+    "                'httpVersion' => 'HTTP/1.1',\n"
+    "                'cookies' => [],\n"
+    "                'headers' => $respHeaders,\n"
+    "                'content' => $content,\n"
+    "                'redirectURL' => $redirect,\n"
+    "                'headersSize' => -1,\n"
+    "                'bodySize' => (int)$content['size'],\n"
+    "            ],\n"
+    "            'cache' => (object)[],\n"
+    "            'timings' => ['send' => 0, 'wait' => round($time, 3), 'receive' => 0],\n"
+    "        ];\n"
+    "        if (!$minimal) {\n"
+    "            $entry['pageref'] = $this->pageRef($page);\n"
+    "            $addr = $resp\077->serverAddr();\n"
+    "            if ($addr !== null) {\n"
+    "                $entry['serverIPAddress'] = $addr['ipAddress'];\n"
+    "            }\n"
+    "        }\n"
+    "        $this->entries[] = $entry;\n"
+    "    }\n"
+    "\n"
+    "    private static function isText(string $mime): bool\n"
+    "    {\n"
+    "        return (bool)preg_match('#^text/|json|javascript|xml|svg|x-www-form-urlencoded#i', $mime);\n"
+    "    }\n"
+    "\n"
+    "    private static function extension(string $mime): string\n"
+    "    {\n"
+    "        $m = strtolower(trim(explode(';', $mime)[0]));\n"
+    "        return match ($m) {\n"
+    "            'text/html' => 'html', 'text/css' => 'css', 'application/javascript', 'text/javascript' => 'js',\n"
+    "            'application/json' => 'json', 'image/png' => 'png', 'image/jpeg' => 'jpeg', 'image/gif' => 'gif',\n"
+    "            'image/svg+xml' => 'svg', 'image/webp' => 'webp', 'text/plain' => 'txt', default => 'dat',\n"
+    "        };\n"
+    "    }\n"
+    "\n"
+    "    public function save(): void\n"
+    "    {\n"
+    "        $har = ['log' => [\n"
+    "            'version' => '1.2',\n"
+    "            'creator' => ['name' => 'Native Playwright', 'version' => (string)phpversion('native_playwright')],\n"
+    "            'browser' => ['name' => 'chromium', 'version' => ''],\n"
+    "            'pages' => ($this->options['mode'] \077\077 'full') === 'minimal' \077 [] : array_values($this->pages),\n"
+    "            'entries' => $this->entries,\n"
+    "        ]];\n"
+    "        $json = (string)json_encode($har, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);\n"
+    "        $path = (string)$this->options['path'];\n"
+    "        $dir = dirname($path);\n"
+    "        if (!is_dir($dir)) {\n"
+    "            mkdir($dir, 0777, true);\n"
+    "        }\n"
+    "        if (str_ends_with($path, '.zip')) {\n"
+    "            if (!class_exists('ZipArchive')) {\n"
+    "                throw new Exception('Saving a HAR as .zip needs the zip extension');\n"
+    "            }\n"
+    "            $zip = new \\ZipArchive();\n"
+    "            $zip->open($path, \\ZipArchive::CREATE | \\ZipArchive::OVERWRITE);\n"
+    "            $zip->addFromString('har.har', $json);\n"
+    "            foreach ($this->attachments as $name => $body) {\n"
+    "                $zip->addFromString($name, $body);\n"
+    "            }\n"
+    "            $zip->close();\n"
+    "            return;\n"
+    "        }\n"
+    "        file_put_contents($path, $json);\n"
+    "    }\n"
+    "\n"
+    "    // ------------------------------------------------------------ replay\n"
+    "\n"
+    "    /** @return array{0: list<array>, 1: \\Closure(string): \077string} entries and an attachment loader */\n"
+    "    public static function load(string $path): array\n"
+    "    {\n"
+    "        if (str_ends_with($path, '.zip')) {\n"
+    "            if (!class_exists('ZipArchive')) {\n"
+    "                throw new Exception('Reading a .zip HAR needs the zip extension');\n"
+    "            }\n"
+    "            $zip = new \\ZipArchive();\n"
+    "            if ($zip->open($path) !== true) {\n"
+    "                throw new Exception(\"Cannot open $path\");\n"
+    "            }\n"
+    "            $name = '';\n"
+    "            for ($i = 0; $i < $zip->numFiles; $i++) {\n"
+    "                $n = (string)$zip->getNameIndex($i);\n"
+    "                if (str_ends_with($n, '.har')) {\n"
+    "                    $name = $n;\n"
+    "                }\n"
+    "            }\n"
+    "            $har = json_decode((string)$zip->getFromName($name), true);\n"
+    "            $files = [];\n"
+    "            for ($i = 0; $i < $zip->numFiles; $i++) {\n"
+    "                $n = (string)$zip->getNameIndex($i);\n"
+    "                $files[$n] = (string)$zip->getFromIndex($i);\n"
+    "            }\n"
+    "            $zip->close();\n"
+    "            return [(array)($har['log']['entries'] \077\077 []), static fn(string $f): \077string => $files[$f] \077\077 null];\n"
+    "        }\n"
+    "        $har = json_decode((string)file_get_contents($path), true);\n"
+    "        if (!is_array($har)) {\n"
+    "            throw new Exception(\"Invalid HAR file: $path\");\n"
+    "        }\n"
+    "        $dir = dirname($path);\n"
+    "        return [(array)($har['log']['entries'] \077\077 []), static fn(string $f): \077string => is_file(\"$dir/$f\") \077 (string)file_get_contents(\"$dir/$f\") : null];\n"
+    "    }\n"
+    "\n"
+    "    /** Build the route handler used by routeFromHAR(). */\n"
+    "    public static function router(string $path, array $options): \\Closure\n"
+    "    {\n"
+    "        [$entries, $attachment] = self::load($path);\n"
+    "        $notFound = (string)($options['notFound'] \077\077 'abort');\n"
+    "        return static function (Route $route, Request $req) use ($entries, $attachment, $notFound): void {\n"
+    "            $best = null;\n"
+    "            foreach ($entries as $e) {\n"
+    "                $r = (array)$e['request'];\n"
+    "                if (strcasecmp((string)$r['method'], $req->method()) !== 0 || (string)$r['url'] !== $req->url()) {\n"
+    "                    continue;\n"
+    "                }\n"
+    "                if ($best === null) {\n"
+    "                    $best = $e;\n"
+    "                }\n"
+    "                if ((string)($r['postData']['text'] \077\077 '') === (string)$req->postData()) {\n"
+    "                    $best = $e;\n"
+    "                    break;\n"
+    "                }\n"
+    "            }\n"
+    "            if ($best === null) {\n"
+    "                $notFound === 'fallback' \077 $route->fallback() : $route->abort();\n"
+    "                return;\n"
+    "            }\n"
+    "            $resp = (array)$best['response'];\n"
+    "            $c = (array)($resp['content'] \077\077 []);\n"
+    "            $body = '';\n"
+    "            if (isset($c['_file'])) {\n"
+    "                $body = (string)$attachment((string)$c['_file']);\n"
+    "            } elseif (isset($c['text'])) {\n"
+    "                $body = ($c['encoding'] \077\077 '') === 'base64' \077 (string)base64_decode((string)$c['text']) : (string)$c['text'];\n"
+    "            }\n"
+    "            $headers = [];\n"
+    "            foreach ((array)($resp['headers'] \077\077 []) as $h) {\n"
+    "                $k = strtolower((string)$h['name']);\n"
+    "                if (in_array($k, ['content-encoding', 'content-length', 'transfer-encoding'], true)) {\n"
+    "                    continue;\n"
+    "                }\n"
+    "                $headers[$k] = isset($headers[$k]) \077 $headers[$k] . \"\\n\" . $h['value'] : (string)$h['value'];\n"
+    "            }\n"
+    "            $route->fulfill(['status' => (int)$resp['status'], 'headers' => $headers, 'body' => $body]);\n"
+    "        };\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_26[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/**\n"
     " * Script injected into an isolated world of every frame (invisible to the page).\n"
     " * Implements Playwright's selector syntax and actionability checks.\n"
     " */\n"
@@ -4730,7 +5040,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4763,7 +5073,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4878,7 +5188,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5103,7 +5413,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5978,7 +6288,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6204,7 +6514,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6313,7 +6623,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6922,6 +7232,7 @@ static const char np_src_32[] =
     "                    }\n"
     "                    $req->finished = true;\n"
     "                    $req->endTime = microtime(true);\n"
+    "                    $this->recordHar($req);\n"
     "                    $this->emitBoth('requestfinished', $req);\n"
     "                    $this->poke();\n"
     "                }\n"
@@ -6933,6 +7244,7 @@ static const char np_src_32[] =
     "                    $req->failure = (string)($p['errorText'] \077\077 'failed');\n"
     "                    $req->finished = true;\n"
     "                    $req->endTime = microtime(true);\n"
+    "                    $this->recordHar($req);\n"
     "                    $this->emitBoth('requestfailed', $req);\n"
     "                    $this->poke();\n"
     "                }\n"
@@ -7103,6 +7415,7 @@ static const char np_src_32[] =
     "                $prev->response = $this->makeResponse($prev, (array)$p['redirectResponse']);\n"
     "                $prev->finished = true;\n"
     "                $prev->endTime = microtime(true);\n"
+    "                $this->recordHar($prev);\n"
     "                $this->emitBoth('response', $prev->response);\n"
     "                $this->emitBoth('requestfinished', $prev);\n"
     "                $redirectedFrom = $prev;\n"
@@ -7340,6 +7653,37 @@ static const char np_src_32[] =
     "    }\n"
     "\n"
     "    /** $script: JS source, or ['path' => file] / ['content' => js] */\n"
+    "    private function recordHar(Request $req): void\n"
+    "    {\n"
+    "        $hars = $this->context->harRecorders();\n"
+    "        if ($hars === []) {\n"
+    "            return;\n"
+    "        }\n"
+    "        $self = $this;\n"
+    "        foreach ($hars as $h) {\n"
+    "            $h->pending++;\n"
+    "            // fetching the body is a CDP call: never block the event path (Swoole reader coroutine)\n"
+    "            $this->t->async(static function () use ($h, $self, $req): void {\n"
+    "                try {\n"
+    "                    $h->record($self, $req);\n"
+    "                } finally {\n"
+    "                    $h->pending--;\n"
+    "                }\n"
+    "            });\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** Serve this page's requests from a HAR file; see BrowserContext::routeFromHAR() for options. */\n"
+    "    public function routeFromHAR(string $har, array $options = []): void\n"
+    "    {\n"
+    "        if (!empty($options['update'])) {\n"
+    "            $this->context->addHarRecorder(new Har(['path' => $har, 'content' => $options['updateContent'] \077\077 null, 'mode' => $options['updateMode'] \077\077 'minimal',\n"
+    "                'urlFilter' => $options['url'] \077\077 null, '_page' => spl_object_id($this)], $this->context->baseURL()));\n"
+    "            return;\n"
+    "        }\n"
+    "        $this->route($options['url'] \077\077 '**/*', Har::router($har, $options));\n"
+    "    }\n"
+    "\n"
     "    /** @internal */\n"
     "    public function transportForEvents(): Transport\n"
     "    {\n"
@@ -8165,7 +8509,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8238,7 +8582,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8287,7 +8631,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8456,7 +8800,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8596,7 +8940,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8744,7 +9088,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8768,7 +9112,7 @@ static const char np_src_38[] =
     "}\n"
     "\n";
 
-static const char np_src_39[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8984,7 +9328,7 @@ static const char np_src_39[] =
     "}\n"
     "\n";
 
-static const char np_src_40[] =
+static const char np_src_41[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9047,7 +9391,7 @@ static const char np_src_40[] =
     "}\n"
     "\n";
 
-static const char np_src_41[] =
+static const char np_src_42[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9152,7 +9496,7 @@ static const char np_src_41[] =
     "}\n"
     "\n";
 
-static const char np_src_42[] =
+static const char np_src_43[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9161,7 +9505,7 @@ static const char np_src_42[] =
     "}\n"
     "\n";
 
-static const char np_src_43[] =
+static const char np_src_44[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9182,7 +9526,7 @@ static const char np_src_43[] =
     "}\n"
     "\n";
 
-static const char np_src_44[] =
+static const char np_src_45[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9369,7 +9713,7 @@ static const char np_src_44[] =
     "}\n"
     "\n";
 
-static const char np_src_45[] =
+static const char np_src_46[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9617,7 +9961,7 @@ static const char np_src_45[] =
     "}\n"
     "\n";
 
-static const char np_src_46[] =
+static const char np_src_47[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9660,7 +10004,7 @@ static const char np_src_46[] =
     "}\n"
     "\n";
 
-static const char np_src_47[] =
+static const char np_src_48[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9724,7 +10068,7 @@ static const char np_src_47[] =
     "}\n"
     "\n";
 
-static const char np_src_48[] =
+static const char np_src_49[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9955,7 +10299,7 @@ static const char np_src_48[] =
     "}\n"
     "\n";
 
-static const char np_src_49[] =
+static const char np_src_50[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10123,31 +10467,32 @@ static const np_library_entry np_library[] = {
     {"Frame", np_src_22, sizeof(np_src_22) - 1},
     {"FrameLocator", np_src_23, sizeof(np_src_23) - 1},
     {"GenericAssertions", np_src_24, sizeof(np_src_24) - 1},
-    {"Injected", np_src_25, sizeof(np_src_25) - 1},
-    {"JSError", np_src_26, sizeof(np_src_26) - 1},
-    {"JSHandle", np_src_27, sizeof(np_src_27) - 1},
-    {"Keyboard", np_src_28, sizeof(np_src_28) - 1},
-    {"Locator", np_src_29, sizeof(np_src_29) - 1},
-    {"LocatorAssertions", np_src_30, sizeof(np_src_30) - 1},
-    {"Mouse", np_src_31, sizeof(np_src_31) - 1},
-    {"Page", np_src_32, sizeof(np_src_32) - 1},
-    {"PageAssertions", np_src_33, sizeof(np_src_33) - 1},
-    {"Playwright", np_src_34, sizeof(np_src_34) - 1},
-    {"Request", np_src_35, sizeof(np_src_35) - 1},
-    {"Response", np_src_36, sizeof(np_src_36) - 1},
-    {"Route", np_src_37, sizeof(np_src_37) - 1},
-    {"RouteHandler", np_src_38, sizeof(np_src_38) - 1},
-    {"Screenshots", np_src_39, sizeof(np_src_39) - 1},
-    {"Selectors", np_src_40, sizeof(np_src_40) - 1},
-    {"SwooleTransport", np_src_41, sizeof(np_src_41) - 1},
-    {"TimeoutError", np_src_42, sizeof(np_src_42) - 1},
-    {"Touchscreen", np_src_43, sizeof(np_src_43) - 1},
-    {"Transport", np_src_44, sizeof(np_src_44) - 1},
-    {"Util", np_src_45, sizeof(np_src_45) - 1},
-    {"Waiter", np_src_46, sizeof(np_src_46) - 1},
-    {"WebSocket", np_src_47, sizeof(np_src_47) - 1},
-    {"WebSocketRoute", np_src_48, sizeof(np_src_48) - 1},
-    {"Worker", np_src_49, sizeof(np_src_49) - 1}
+    {"Har", np_src_25, sizeof(np_src_25) - 1},
+    {"Injected", np_src_26, sizeof(np_src_26) - 1},
+    {"JSError", np_src_27, sizeof(np_src_27) - 1},
+    {"JSHandle", np_src_28, sizeof(np_src_28) - 1},
+    {"Keyboard", np_src_29, sizeof(np_src_29) - 1},
+    {"Locator", np_src_30, sizeof(np_src_30) - 1},
+    {"LocatorAssertions", np_src_31, sizeof(np_src_31) - 1},
+    {"Mouse", np_src_32, sizeof(np_src_32) - 1},
+    {"Page", np_src_33, sizeof(np_src_33) - 1},
+    {"PageAssertions", np_src_34, sizeof(np_src_34) - 1},
+    {"Playwright", np_src_35, sizeof(np_src_35) - 1},
+    {"Request", np_src_36, sizeof(np_src_36) - 1},
+    {"Response", np_src_37, sizeof(np_src_37) - 1},
+    {"Route", np_src_38, sizeof(np_src_38) - 1},
+    {"RouteHandler", np_src_39, sizeof(np_src_39) - 1},
+    {"Screenshots", np_src_40, sizeof(np_src_40) - 1},
+    {"Selectors", np_src_41, sizeof(np_src_41) - 1},
+    {"SwooleTransport", np_src_42, sizeof(np_src_42) - 1},
+    {"TimeoutError", np_src_43, sizeof(np_src_43) - 1},
+    {"Touchscreen", np_src_44, sizeof(np_src_44) - 1},
+    {"Transport", np_src_45, sizeof(np_src_45) - 1},
+    {"Util", np_src_46, sizeof(np_src_46) - 1},
+    {"Waiter", np_src_47, sizeof(np_src_47) - 1},
+    {"WebSocket", np_src_48, sizeof(np_src_48) - 1},
+    {"WebSocketRoute", np_src_49, sizeof(np_src_49) - 1},
+    {"Worker", np_src_50, sizeof(np_src_50) - 1}
 };
 
 #endif

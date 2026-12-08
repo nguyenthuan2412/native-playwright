@@ -58,6 +58,9 @@ final class BrowserContext
             $calls[] = ['Browser.grantPermissions', $this->permissionParams((array)$o['permissions'], '')];
         }
         $this->t->callMany($calls, '', true);
+        if (isset($o['recordHar'])) {
+            $this->hars[] = new Har((array)$o['recordHar'], $this->baseURL());
+        }
         if (($o['serviceWorkers'] ?? 'allow') === 'block') {
             $this->initScripts[] = '(() => { if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new DOMException("Service workers are blocked", "SecurityError")); } })()';
         }
@@ -140,6 +143,33 @@ final class BrowserContext
 
     private ?APIRequestContext $request = null;
     private ?Clock $clock = null;
+    /** @var list<Har> */
+    private array $hars = [];
+
+    /** @internal */
+    public function harRecorders(): array
+    {
+        return $this->hars;
+    }
+
+    /**
+     * Serve requests from a HAR file. options: url (filter), notFound ('abort'|'fallback'),
+     * update (bool: record real traffic into the HAR instead, written on close), updateContent, updateMode
+     */
+    public function routeFromHAR(string $har, array $options = []): void
+    {
+        if (!empty($options['update'])) {
+            $this->hars[] = new Har(['path' => $har, 'content' => $options['updateContent'] ?? null, 'mode' => $options['updateMode'] ?? 'minimal', 'urlFilter' => $options['url'] ?? null], $this->baseURL());
+            return;
+        }
+        $this->route($options['url'] ?? '**/*', Har::router($har, $options));
+    }
+
+    /** @internal page-level variant */
+    public function addHarRecorder(Har $h): void
+    {
+        $this->hars[] = $h;
+    }
     private string $clockScript = '';
 
     /** Fake time for every page of this context. */
@@ -627,6 +657,13 @@ final class BrowserContext
             return;
         }
         $this->closed = true;
+        foreach ($this->hars as $har) {
+            $deadline = microtime(true) + 10;
+            while ($har->pending > 0 && microtime(true) < $deadline) {
+                $this->t->sleep(0.01);
+            }
+            $har->save();
+        }
         if ($this->isDefault) {
             $this->browser->close();
         } else {

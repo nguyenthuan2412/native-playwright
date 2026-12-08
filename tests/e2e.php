@@ -903,6 +903,73 @@ function suite(): void
         $c2->close();
     });
 
+
+    check('HAR: record, replay, update, zip', function () use ($browser) {
+        $dir = sys_get_temp_dir() . '/np-har-' . getmypid();
+        @mkdir($dir);
+        $file = __DIR__ . '/www/har-fixture.txt';
+        file_put_contents($file, 'version one');
+        try {
+            $c = $browser->newContext(['baseURL' => BASE, 'recordHar' => ['path' => "$dir/a.har"]]);
+            $p = $c->newPage();
+            $p->goto('/index.html');
+            eq($p->evaluate('async () => (await fetch("/har-fixture.txt")).text()'), 'version one');
+            $c->close();
+            $har = json_decode(file_get_contents("$dir/a.har"), true);
+            $urls = array_map(fn($e) => $e['request']['url'], $har['log']['entries']);
+            ok(in_array(BASE . '/index.html', $urls, true), json_encode($urls));
+            $idx = array_values(array_filter($har['log']['entries'], fn($e) => $e['request']['url'] === BASE . '/index.html'))[0];
+            eq($idx['response']['status'], 200);
+            ok(str_contains($idx['response']['content']['text'], '<title>Fixture</title>'));
+            eq($har['log']['pages'][0]['id'], 'page@1');
+
+            file_put_contents($file, 'version two');
+            $c = $browser->newContext(['baseURL' => BASE]);
+            $c->routeFromHAR("$dir/a.har");
+            $p = $c->newPage();
+            $p->goto('/index.html');
+            eq($p->title(), 'Fixture');
+            eq($p->evaluate('async () => (await fetch("/har-fixture.txt")).text()'), 'version one');
+            eq($p->evaluate('async () => { try { await fetch("/not-in-har.txt"); return "loaded"; } catch (e) { return "aborted"; } }'), 'aborted');
+            $c->close();
+
+            $c = $browser->newContext(['baseURL' => BASE]);
+            $p = $c->newPage();
+            $p->routeFromHAR("$dir/a.har", ['notFound' => 'fallback']);
+            $p->goto('/second.html');
+            eq($p->evaluate('async () => (await fetch("/har-fixture.txt")).text()'), 'version one');
+            eq($p->evaluate('async () => (await fetch("/api/status.php?code=201")).status'), 201);
+            $c->close();
+
+            $c = $browser->newContext(['baseURL' => BASE]);
+            $c->routeFromHAR("$dir/u.har", ['update' => true, 'url' => '**/har-fixture.txt']);
+            $p = $c->newPage();
+            $p->goto('/second.html');
+            $p->evaluate('async () => (await fetch("/har-fixture.txt")).text()');
+            $c->close();
+            $u = json_decode(file_get_contents("$dir/u.har"), true);
+            eq(count($u['log']['entries']), 1);
+            eq($u['log']['entries'][0]['response']['content']['text'], 'version two');
+
+            if (class_exists('ZipArchive')) {
+                $c = $browser->newContext(['baseURL' => BASE, 'recordHar' => ['path' => "$dir/z.zip", 'urlFilter' => '**/har-fixture.txt']]);
+                $p = $c->newPage();
+                $p->goto('/second.html');
+                $p->evaluate('async () => (await fetch("/har-fixture.txt")).text()');
+                $c->close();
+                file_put_contents($file, 'version three');
+                $c = $browser->newContext(['baseURL' => BASE]);
+                $c->routeFromHAR("$dir/z.zip", ['url' => '**/har-fixture.txt']);
+                $p = $c->newPage();
+                $p->goto('/second.html');
+                eq($p->evaluate('async () => (await fetch("/har-fixture.txt")).text()'), 'version two');
+                $c->close();
+            }
+        } finally {
+            @unlink($file);
+        }
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

@@ -606,6 +606,7 @@ final class Page
                     }
                     $req->finished = true;
                     $req->endTime = microtime(true);
+                    $this->recordHar($req);
                     $this->emitBoth('requestfinished', $req);
                     $this->poke();
                 }
@@ -617,6 +618,7 @@ final class Page
                     $req->failure = (string)($p['errorText'] ?? 'failed');
                     $req->finished = true;
                     $req->endTime = microtime(true);
+                    $this->recordHar($req);
                     $this->emitBoth('requestfailed', $req);
                     $this->poke();
                 }
@@ -787,6 +789,7 @@ final class Page
                 $prev->response = $this->makeResponse($prev, (array)$p['redirectResponse']);
                 $prev->finished = true;
                 $prev->endTime = microtime(true);
+                $this->recordHar($prev);
                 $this->emitBoth('response', $prev->response);
                 $this->emitBoth('requestfinished', $prev);
                 $redirectedFrom = $prev;
@@ -1024,6 +1027,37 @@ final class Page
     }
 
     /** $script: JS source, or ['path' => file] / ['content' => js] */
+    private function recordHar(Request $req): void
+    {
+        $hars = $this->context->harRecorders();
+        if ($hars === []) {
+            return;
+        }
+        $self = $this;
+        foreach ($hars as $h) {
+            $h->pending++;
+            // fetching the body is a CDP call: never block the event path (Swoole reader coroutine)
+            $this->t->async(static function () use ($h, $self, $req): void {
+                try {
+                    $h->record($self, $req);
+                } finally {
+                    $h->pending--;
+                }
+            });
+        }
+    }
+
+    /** Serve this page's requests from a HAR file; see BrowserContext::routeFromHAR() for options. */
+    public function routeFromHAR(string $har, array $options = []): void
+    {
+        if (!empty($options['update'])) {
+            $this->context->addHarRecorder(new Har(['path' => $har, 'content' => $options['updateContent'] ?? null, 'mode' => $options['updateMode'] ?? 'minimal',
+                'urlFilter' => $options['url'] ?? null, '_page' => spl_object_id($this)], $this->context->baseURL()));
+            return;
+        }
+        $this->route($options['url'] ?? '**/*', Har::router($har, $options));
+    }
+
     /** @internal */
     public function transportForEvents(): Transport
     {
