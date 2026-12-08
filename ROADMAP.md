@@ -44,11 +44,11 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 4 — tooling APIs
 
-- [ ] HAR: `recordHar` context option, `routeFromHAR` (page and context), `update` mode
+- [x] HAR: `recordHar` context option, `routeFromHAR` (page and context), `update` mode
 - [x] `Clock` (`install`, `fastForward`, `pauseAt`, `resume`, `runFor`, `setFixedTime`, `setSystemTime`)
-- [ ] `Coverage` (JS and CSS)
-- [ ] `Browser::startTracing()` / `stopTracing()` (Chromium performance traces)
-- [ ] `Accessibility::snapshot()` (deprecated in Playwright but still part of the API)
+- [x] `Coverage` (JS and CSS)
+- [x] `Browser::startTracing()` / `stopTracing()` (Chromium performance traces)
+- [x] `Accessibility::snapshot()` (deprecated in Playwright but still part of the API)
 
 ## Milestone 5 — connecting
 

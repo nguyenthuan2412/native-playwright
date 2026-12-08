@@ -1106,6 +1106,21 @@ final class Page
         $route?->dispatch($m);
     }
 
+    private ?Coverage $coverage = null;
+    private ?Accessibility $accessibility = null;
+
+    /** JS/CSS coverage (Chromium). */
+    public function coverage(): Coverage
+    {
+        return $this->coverage ??= new Coverage($this);
+    }
+
+    /** Accessibility tree snapshots. */
+    public function accessibility(): Accessibility
+    {
+        return $this->accessibility ??= new Accessibility($this);
+    }
+
     /** Fake time (shared with the context): see Clock. */
     public function clock(): Clock
     {

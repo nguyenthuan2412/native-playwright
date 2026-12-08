@@ -970,6 +970,42 @@ function suite(): void
         }
     });
 
+
+    check('coverage, accessibility snapshot, browser tracing', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->coverage()->startJSCoverage();
+        $p->coverage()->startCSSCoverage();
+        $p->goto(BASE . '/cov.html');
+        $js = $p->coverage()->stopJSCoverage();
+        $css = $p->coverage()->stopCSSCoverage();
+        $cov = array_values(array_filter($js, fn($e) => str_ends_with($e['url'], '/cov.js')))[0] ?? null;
+        ok($cov !== null && str_contains($cov['source'], 'function unused') && count($cov['functions']) >= 2, json_encode(array_column($js, 'url')));
+        $sheet = array_values(array_filter($css, fn($e) => str_ends_with($e['url'], '/cov.css')))[0] ?? null;
+        ok($sheet !== null, json_encode(array_column($css, 'url')));
+        $usedText = implode('', array_map(fn($r) => substr($sheet['text'], $r['start'], $r['end'] - $r['start']), $sheet['ranges']));
+        ok(str_contains($usedText, 'red') && !str_contains($usedText, 'blue'), $usedText);
+
+        $p->setContent('<h1>Title</h1><button>Go</button><input type=checkbox checked aria-label=agree><div><span>plain</span></div>');
+        $snap = $p->accessibility()->snapshot();
+        eq($snap['role'], 'WebArea');
+        $flat = [];
+        $walk = function ($n) use (&$walk, &$flat) { $flat[] = $n; foreach ($n['children'] ?? [] as $c) $walk($c); };
+        $walk($snap);
+        $find = fn($role) => array_values(array_filter($flat, fn($n) => $n['role'] === $role))[0] ?? null;
+        eq($find('button')['name'] ?? null, 'Go');
+        eq($find('heading')['level'] ?? null, 1);
+        eq($find('checkbox')['checked'] ?? null, true);
+        $btn = $p->querySelector('button');
+        eq($p->accessibility()->snapshot(['root' => $btn])['name'] ?? null, 'Go');
+
+        $file = sys_get_temp_dir() . '/np-trace-' . getmypid() . '.json';
+        $browser->startTracing($p, ['path' => $file, 'screenshots' => true]);
+        $p->goto(BASE . '/second.html');
+        $trace = $browser->stopTracing();
+        ok(str_contains($trace, 'traceEvents') && filesize($file) === strlen($trace), 'trace size ' . strlen($trace));
+        $p->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

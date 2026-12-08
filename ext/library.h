@@ -469,6 +469,157 @@ static const char np_src_4[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
+    "/** $page->accessibility()->snapshot(): the accessibility tree as Playwright returns it (deprecated in Playwright; prefer ariaSnapshot). */\n"
+    "final class Accessibility\n"
+    "{\n"
+    "    private const CONTROLS = ['button', 'checkbox', 'combobox', 'gridcell', 'link', 'listbox', 'menuitem', 'menuitemcheckbox',\n"
+    "        'menuitemradio', 'option', 'radio', 'scrollbar', 'searchbox', 'slider', 'spinbutton', 'switch', 'tab', 'textbox', 'treeitem'];\n"
+    "    private const BOOL_PROPS = ['disabled', 'expanded', 'focused', 'modal', 'multiline', 'multiselectable', 'readonly', 'required', 'selected'];\n"
+    "\n"
+    "    public function __construct(private Page $page)\n"
+    "    {\n"
+    "    }\n"
+    "\n"
+    "    /** options: interestingOnly (default true), root (ElementHandle) */\n"
+    "    public function snapshot(array $options = []): \077array\n"
+    "    {\n"
+    "        $nodes = (array)($this->page->send('Accessibility.getFullAXTree')['nodes'] \077\077 []);\n"
+    "        if ($nodes === []) {\n"
+    "            return null;\n"
+    "        }\n"
+    "        $byId = [];\n"
+    "        foreach ($nodes as $n) {\n"
+    "            $byId[(string)$n['nodeId']] = $n;\n"
+    "        }\n"
+    "        $root = $nodes[0];\n"
+    "        if (isset($options['root']) && $options['root'] instanceof ElementHandle) {\n"
+    "            $h = $options['root'];\n"
+    "            $node = (array)($h->frame()->send('DOM.describeNode', ['objectId' => $h->objectId()])['node'] \077\077 []);\n"
+    "            $found = null;\n"
+    "            foreach ($nodes as $n) {\n"
+    "                if ((int)($n['backendDOMNodeId'] \077\077 0) === (int)($node['backendNodeId'] \077\077 -1)) {\n"
+    "                    $found = $n;\n"
+    "                    break;\n"
+    "                }\n"
+    "            }\n"
+    "            if ($found === null) {\n"
+    "                return null;\n"
+    "            }\n"
+    "            $root = $found;\n"
+    "        }\n"
+    "        $interestingOnly = (bool)($options['interestingOnly'] \077\077 true);\n"
+    "        $res = $this->build($root, $byId, $interestingOnly, true);\n"
+    "        return $res[0] \077\077 null;\n"
+    "    }\n"
+    "\n"
+    "    private static function prop(array $n, string $name): mixed\n"
+    "    {\n"
+    "        foreach ((array)($n['properties'] \077\077 []) as $p) {\n"
+    "            if ($p['name'] === $name) {\n"
+    "                return $p['value']['value'] \077\077 null;\n"
+    "            }\n"
+    "        }\n"
+    "        return null;\n"
+    "    }\n"
+    "\n"
+    "    private function interesting(array $n, string $role, string $name, bool $hasChildren): bool\n"
+    "    {\n"
+    "        if (!empty($n['ignored'])) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        if (self::prop($n, 'focusable') || self::prop($n, 'editable') === 'richtext') {\n"
+    "            return true;\n"
+    "        }\n"
+    "        if (in_array($role, self::CONTROLS, true)) {\n"
+    "            return true;\n"
+    "        }\n"
+    "        return !$hasChildren && $name !== '';\n"
+    "    }\n"
+    "\n"
+    "    /** Playwright's leaf heuristic: such nodes are reported without children. */\n"
+    "    private static function isLeaf(array $n, string $role, string $name): bool\n"
+    "    {\n"
+    "        if (empty($n['childIds'])) {\n"
+    "            return true;\n"
+    "        }\n"
+    "        if (in_array($role, ['textbox', 'searchbox'], true) || self::prop($n, 'editable') === 'plaintext') {\n"
+    "            return true;\n"
+    "        }\n"
+    "        if (self::prop($n, 'focusable') && $name !== '') {\n"
+    "            return true;\n"
+    "        }\n"
+    "        return $role === 'heading' && $name !== '';\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<array> serialized node(s): uninteresting nodes are replaced by their children */\n"
+    "    private function build(array $n, array $byId, bool $interestingOnly, bool $isRoot): array\n"
+    "    {\n"
+    "        $rawRole = (string)($n['role']['value'] \077\077 '');\n"
+    "        $leaf = !$isRoot && self::isLeaf($n, $rawRole, (string)($n['name']['value'] \077\077 ''));\n"
+    "        $children = [];\n"
+    "        foreach ($leaf \077 [] : (array)($n['childIds'] \077\077 []) as $cid) {\n"
+    "            if (isset($byId[(string)$cid])) {\n"
+    "                foreach ($this->build($byId[(string)$cid], $byId, $interestingOnly, false) as $c) {\n"
+    "                    $children[] = $c;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        $role = $rawRole;\n"
+    "        $role = match ($role) {\n"
+    "            'RootWebArea' => 'WebArea',\n"
+    "            'StaticText' => 'text',\n"
+    "            default => $role,\n"
+    "        };\n"
+    "        $name = (string)($n['name']['value'] \077\077 '');\n"
+    "        if (!empty($n['ignored']) || ($interestingOnly && !$isRoot && !$this->interesting($n, $role, $name, !$leaf && $children !== []))) {\n"
+    "            return $children;\n"
+    "        }\n"
+    "        $out = ['role' => $role, 'name' => $name];\n"
+    "        foreach (['value' => 'value', 'description' => 'description'] as $k => $src) {\n"
+    "            $v = $n[$src]['value'] \077\077 null;\n"
+    "            if ($v !== null && $v !== '') {\n"
+    "                $out[$k] = $v;\n"
+    "            }\n"
+    "        }\n"
+    "        foreach (['keyshortcuts', 'roledescription', 'valuetext', 'autocomplete', 'haspopup', 'invalid', 'orientation'] as $p) {\n"
+    "            $v = self::prop($n, $p);\n"
+    "            if ($v !== null && $v !== '' && $v !== 'false') {\n"
+    "                $out[$p] = $v;\n"
+    "            }\n"
+    "        }\n"
+    "        foreach (self::BOOL_PROPS as $p) {\n"
+    "            if (self::prop($n, $p) === true) {\n"
+    "                $out[$p] = true;\n"
+    "            }\n"
+    "        }\n"
+    "        foreach (['checked', 'pressed'] as $p) {\n"
+    "            $v = self::prop($n, $p);\n"
+    "            if ($v === 'mixed') {\n"
+    "                $out[$p] = 'mixed';\n"
+    "            } elseif ($v === 'true' || $v === true) {\n"
+    "                $out[$p] = true;\n"
+    "            } elseif ($v === 'false' && in_array($role, ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'button'], true)) {\n"
+    "                $out[$p] = false;\n"
+    "            }\n"
+    "        }\n"
+    "        foreach (['level', 'valuemin', 'valuemax'] as $p) {\n"
+    "            $v = self::prop($n, $p);\n"
+    "            if (is_numeric($v)) {\n"
+    "                $out[$p] = $v + 0;\n"
+    "            }\n"
+    "        }\n"
+    "        if ($children !== []) {\n"
+    "            $out['children'] = $children;\n"
+    "        }\n"
+    "        return [$out];\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_5[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
     "/** Shared machinery for expect() assertion objects: negation, soft mode, retrying, messages. */\n"
     "abstract class Assertions\n"
     "{\n"
@@ -545,7 +696,7 @@ static const char np_src_4[] =
     "}\n"
     "\n";
 
-static const char np_src_5[] =
+static const char np_src_6[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -631,7 +782,7 @@ static const char np_src_5[] =
     "}\n"
     "\n";
 
-static const char np_src_6[] =
+static const char np_src_7[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -655,6 +806,8 @@ static const char np_src_6[] =
     "    private \077BrowserContext $defaultContext = null;\n"
     "    /** @var array<string, array{0:Worker,1:BrowserContext}> */\n"
     "    private array $serviceWorkers = [];\n"
+    "    private \077Waiter $tracingDone = null;\n"
+    "    private string $tracingPath = '';\n"
     "\n"
     "    public function __construct(private Transport $t, private Connection $conn, private array $launchOptions)\n"
     "    {\n"
@@ -856,6 +1009,9 @@ static const char np_src_6[] =
     "                }\n"
     "                $this->t->offSession($sid);\n"
     "                break;\n"
+    "            case 'Tracing.tracingComplete':\n"
+    "                $this->tracingDone\077->resolve((string)($p['stream'] \077\077 ''));\n"
+    "                break;\n"
     "            case 'Browser.downloadWillBegin':\n"
     "                $page = $this->pageForFrame((string)$p['frameId']);\n"
     "                if ($page !== null) {\n"
@@ -962,6 +1118,56 @@ static const char np_src_6[] =
     "        $this->didDisconnect();\n"
     "    }\n"
     "\n"
+    "    /**\n"
+    "     * Start a Chromium performance trace (open it in Chrome DevTools > Performance).\n"
+    "     * options: path (write the trace there on stop), screenshots (bool), categories (list<string>)\n"
+    "     */\n"
+    "    public function startTracing(\077Page $page = null, array $options = []): void\n"
+    "    {\n"
+    "        if ($this->tracingDone !== null) {\n"
+    "            throw new Exception('Cannot start recording trace while already recording trace.');\n"
+    "        }\n"
+    "        $categories = (array)($options['categories'] \077\077 ['-*', 'devtools.timeline', 'v8.execute', 'disabled-by-default-devtools.timeline',\n"
+    "            'disabled-by-default-devtools.timeline.frame', 'toplevel', 'blink.console', 'blink.user_timing', 'latencyInfo',\n"
+    "            'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-v8.cpu_profiler']);\n"
+    "        if (!empty($options['screenshots'])) {\n"
+    "            $categories[] = 'disabled-by-default-devtools.screenshot';\n"
+    "        }\n"
+    "        $this->tracingPath = (string)($options['path'] \077\077 '');\n"
+    "        $this->tracingDone = $this->t->newWaiter();\n"
+    "        $this->send('Tracing.start', ['transferMode' => 'ReturnAsStream', 'traceConfig' => ['includedCategories' => array_values(array_filter($categories, static fn($c) => $c !== '-*')),\n"
+    "            'excludedCategories' => in_array('-*', $categories, true) \077 ['*'] : []]]);\n"
+    "    }\n"
+    "\n"
+    "    /** Stop the trace; returns the trace JSON (and writes it to the path given to startTracing()). */\n"
+    "    public function stopTracing(): string\n"
+    "    {\n"
+    "        $w = $this->tracingDone;\n"
+    "        if ($w === null) {\n"
+    "            throw new Exception('Tracing is not started');\n"
+    "        }\n"
+    "        $this->send('Tracing.end');\n"
+    "        try {\n"
+    "            $stream = (string)$this->t->await($w, 60.0, 'browser.stopTracing');\n"
+    "        } finally {\n"
+    "            $this->tracingDone = null;\n"
+    "        }\n"
+    "        $data = '';\n"
+    "        while (true) {\n"
+    "            $r = $this->send('IO.read', ['handle' => $stream, 'size' => 1048576]);\n"
+    "            $chunk = (string)($r['data'] \077\077 '');\n"
+    "            $data .= !empty($r['base64Encoded']) \077 (string)base64_decode($chunk) : $chunk;\n"
+    "            if (!empty($r['eof'])) {\n"
+    "                break;\n"
+    "            }\n"
+    "        }\n"
+    "        $this->send('IO.close', ['handle' => $stream]);\n"
+    "        if ($this->tracingPath !== '') {\n"
+    "            file_put_contents($this->tracingPath, $data);\n"
+    "        }\n"
+    "        return $data;\n"
+    "    }\n"
+    "\n"
     "    public function newBrowserCDPSession(): CDPSession\n"
     "    {\n"
     "        return new CDPSession($this->t, '', 30.0);\n"
@@ -969,7 +1175,7 @@ static const char np_src_6[] =
     "}\n"
     "\n";
 
-static const char np_src_7[] =
+static const char np_src_8[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1660,7 +1866,7 @@ static const char np_src_7[] =
     "}\n"
     "\n";
 
-static const char np_src_8[] =
+static const char np_src_9[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1859,7 +2065,7 @@ static const char np_src_8[] =
     "}\n"
     "\n";
 
-static const char np_src_9[] =
+static const char np_src_10[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1901,7 +2107,7 @@ static const char np_src_9[] =
     "}\n"
     "\n";
 
-static const char np_src_10[] =
+static const char np_src_11[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2094,7 +2300,7 @@ static const char np_src_10[] =
     "}\n"
     "\n";
 
-static const char np_src_11[] =
+static const char np_src_12[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2181,7 +2387,7 @@ static const char np_src_11[] =
     "}\n"
     "\n";
 
-static const char np_src_12[] =
+static const char np_src_13[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2226,7 +2432,7 @@ static const char np_src_12[] =
     "}\n"
     "\n";
 
-static const char np_src_13[] =
+static const char np_src_14[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2351,7 +2557,160 @@ static const char np_src_13[] =
     "}\n"
     "\n";
 
-static const char np_src_14[] =
+static const char np_src_15[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** JS and CSS coverage of a page ($page->coverage()), in the same format as Playwright (Chromium only). */\n"
+    "final class Coverage\n"
+    "{\n"
+    "    /** @var array<string, string> scriptId => url */\n"
+    "    private array $scripts = [];\n"
+    "    /** @var array<string, string> styleSheetId => url */\n"
+    "    private array $sheets = [];\n"
+    "    private bool $jsOn = false;\n"
+    "    private bool $cssOn = false;\n"
+    "    private bool $jsReset = true;\n"
+    "    private bool $cssReset = true;\n"
+    "    private bool $jsAnonymous = false;\n"
+    "    private int $listener = 0;\n"
+    "\n"
+    "    public function __construct(private Page $page)\n"
+    "    {\n"
+    "    }\n"
+    "\n"
+    "    private function listen(): void\n"
+    "    {\n"
+    "        if ($this->listener !== 0) {\n"
+    "            return;\n"
+    "        }\n"
+    "        $self = $this;\n"
+    "        $this->listener = $this->page->transportForEvents()->on($this->page->sessionId, static function (string $m, array $p) use ($self): void {\n"
+    "            $self->onEvent($m, $p);\n"
+    "        });\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function onEvent(string $m, array $p): void\n"
+    "    {\n"
+    "        if ($m === 'Debugger.scriptParsed' && $this->jsOn) {\n"
+    "            $url = (string)($p['url'] \077\077 '');\n"
+    "            if ($url !== '' || $this->jsAnonymous) {\n"
+    "                $this->scripts[(string)$p['scriptId']] = $url;\n"
+    "            }\n"
+    "        } elseif ($m === 'CSS.styleSheetAdded' && $this->cssOn) {\n"
+    "            $h = (array)$p['header'];\n"
+    "            $this->sheets[(string)$h['styleSheetId']] = (string)($h['sourceURL'] \077\077 '');\n"
+    "        } elseif ($m === 'Page.frameNavigated' && empty($p['frame']['parentId'])) {\n"
+    "            if ($this->jsOn && $this->jsReset) {\n"
+    "                $this->scripts = [];\n"
+    "            }\n"
+    "            if ($this->cssOn && $this->cssReset) {\n"
+    "                $this->sheets = [];\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** options: resetOnNavigation (default true), reportAnonymousScripts (default false) */\n"
+    "    public function startJSCoverage(array $options = []): void\n"
+    "    {\n"
+    "        if ($this->jsOn) {\n"
+    "            throw new Exception('JSCoverage is already enabled');\n"
+    "        }\n"
+    "        $this->jsOn = true;\n"
+    "        $this->jsReset = (bool)($options['resetOnNavigation'] \077\077 true);\n"
+    "        $this->jsAnonymous = (bool)($options['reportAnonymousScripts'] \077\077 false);\n"
+    "        $this->scripts = [];\n"
+    "        $this->listen();\n"
+    "        $this->page->sendMany([\n"
+    "            ['Profiler.enable'],\n"
+    "            ['Profiler.startPreciseCoverage', ['callCount' => true, 'detailed' => true]],\n"
+    "            ['Debugger.enable'],\n"
+    "            ['Debugger.setSkipAllPauses', ['skip' => true]],\n"
+    "        ]);\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<array{url:string, scriptId:string, source:string, functions:list<array>}> */\n"
+    "    public function stopJSCoverage(): array\n"
+    "    {\n"
+    "        if (!$this->jsOn) {\n"
+    "            throw new Exception('JSCoverage is not enabled');\n"
+    "        }\n"
+    "        $r = $this->page->send('Profiler.takePreciseCoverage');\n"
+    "        $out = [];\n"
+    "        foreach ((array)($r['result'] \077\077 []) as $e) {\n"
+    "            $id = (string)$e['scriptId'];\n"
+    "            if (!array_key_exists($id, $this->scripts)) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            try {\n"
+    "                $src = (string)($this->page->send('Debugger.getScriptSource', ['scriptId' => $id])['scriptSource'] \077\077 '');\n"
+    "            } catch (Exception $ex) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $out[] = ['url' => $this->scripts[$id], 'scriptId' => $id, 'source' => $src, 'functions' => (array)$e['functions']];\n"
+    "        }\n"
+    "        $this->page->sendMany([['Profiler.stopPreciseCoverage'], ['Profiler.disable'], ['Debugger.disable']]);\n"
+    "        $this->jsOn = false;\n"
+    "        $this->scripts = [];\n"
+    "        return $out;\n"
+    "    }\n"
+    "\n"
+    "    /** options: resetOnNavigation (default true) */\n"
+    "    public function startCSSCoverage(array $options = []): void\n"
+    "    {\n"
+    "        if ($this->cssOn) {\n"
+    "            throw new Exception('CSSCoverage is already enabled');\n"
+    "        }\n"
+    "        $this->cssOn = true;\n"
+    "        $this->cssReset = (bool)($options['resetOnNavigation'] \077\077 true);\n"
+    "        $this->sheets = [];\n"
+    "        $this->listen();\n"
+    "        $this->page->sendMany([['DOM.enable'], ['CSS.enable'], ['CSS.startRuleUsageTracking']]);\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<array{url:string, text:string, ranges:list<array{start:int,end:int}>}> */\n"
+    "    public function stopCSSCoverage(): array\n"
+    "    {\n"
+    "        if (!$this->cssOn) {\n"
+    "            throw new Exception('CSSCoverage is not enabled');\n"
+    "        }\n"
+    "        $usage = (array)($this->page->send('CSS.stopRuleUsageTracking')['ruleUsage'] \077\077 []);\n"
+    "        $bySheet = [];\n"
+    "        foreach ($usage as $u) {\n"
+    "            if (!empty($u['used'])) {\n"
+    "                $bySheet[(string)$u['styleSheetId']][] = [(int)$u['startOffset'], (int)$u['endOffset']];\n"
+    "            }\n"
+    "        }\n"
+    "        $out = [];\n"
+    "        foreach ($this->sheets as $id => $url) {\n"
+    "            try {\n"
+    "                $text = (string)($this->page->send('CSS.getStyleSheetText', ['styleSheetId' => $id])['text'] \077\077 '');\n"
+    "            } catch (Exception $e) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $ranges = $bySheet[$id] \077\077 [];\n"
+    "            usort($ranges, static fn(array $a, array $b): int => $a[0] <=> $b[0]);\n"
+    "            $merged = [];\n"
+    "            foreach ($ranges as [$s, $e]) {\n"
+    "                $n = count($merged);\n"
+    "                if ($n > 0 && $s <= $merged[$n - 1]['end']) {\n"
+    "                    $merged[$n - 1]['end'] = max($merged[$n - 1]['end'], $e);\n"
+    "                } else {\n"
+    "                    $merged[] = ['start' => $s, 'end' => $e];\n"
+    "                }\n"
+    "            }\n"
+    "            $out[] = ['url' => $url, 'text' => $text, 'ranges' => $merged];\n"
+    "        }\n"
+    "        $this->page->sendMany([['CSS.disable'], ['DOM.disable']]);\n"
+    "        $this->cssOn = false;\n"
+    "        $this->sheets = [];\n"
+    "        return $out;\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_16[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2414,7 +2773,7 @@ static const char np_src_14[] =
     "}\n"
     "\n";
 
-static const char np_src_15[] =
+static const char np_src_17[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2513,7 +2872,7 @@ static const char np_src_15[] =
     "}\n"
     "\n";
 
-static const char np_src_16[] =
+static const char np_src_18[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2668,7 +3027,7 @@ static const char np_src_16[] =
     "}\n"
     "\n";
 
-static const char np_src_17[] =
+static const char np_src_19[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2778,7 +3137,7 @@ static const char np_src_17[] =
     "}\n"
     "\n";
 
-static const char np_src_18[] =
+static const char np_src_20[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2787,7 +3146,7 @@ static const char np_src_18[] =
     "}\n"
     "\n";
 
-static const char np_src_19[] =
+static const char np_src_21[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2932,7 +3291,7 @@ static const char np_src_19[] =
     "}\n"
     "\n";
 
-static const char np_src_20[] =
+static const char np_src_22[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2942,7 +3301,7 @@ static const char np_src_20[] =
     "}\n"
     "\n";
 
-static const char np_src_21[] =
+static const char np_src_23[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2971,7 +3330,7 @@ static const char np_src_21[] =
     "}\n"
     "\n";
 
-static const char np_src_22[] =
+static const char np_src_24[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3701,7 +4060,7 @@ static const char np_src_22[] =
     "}\n"
     "\n";
 
-static const char np_src_23[] =
+static const char np_src_25[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3784,7 +4143,7 @@ static const char np_src_23[] =
     "}\n"
     "\n";
 
-static const char np_src_24[] =
+static const char np_src_26[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4045,7 +4404,7 @@ static const char np_src_24[] =
     "}\n"
     "\n";
 
-static const char np_src_25[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4318,7 +4677,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5040,7 +5399,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5073,7 +5432,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5188,7 +5547,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5413,7 +5772,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6288,7 +6647,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6514,7 +6873,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6623,7 +6982,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7732,6 +8091,21 @@ static const char np_src_33[] =
     "        $route\077->dispatch($m);\n"
     "    }\n"
     "\n"
+    "    private \077Coverage $coverage = null;\n"
+    "    private \077Accessibility $accessibility = null;\n"
+    "\n"
+    "    /** JS/CSS coverage (Chromium). */\n"
+    "    public function coverage(): Coverage\n"
+    "    {\n"
+    "        return $this->coverage \077\077= new Coverage($this);\n"
+    "    }\n"
+    "\n"
+    "    /** Accessibility tree snapshots. */\n"
+    "    public function accessibility(): Accessibility\n"
+    "    {\n"
+    "        return $this->accessibility \077\077= new Accessibility($this);\n"
+    "    }\n"
+    "\n"
     "    /** Fake time (shared with the context): see Clock. */\n"
     "    public function clock(): Clock\n"
     "    {\n"
@@ -8509,7 +8883,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8582,7 +8956,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8631,7 +9005,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8800,7 +9174,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8940,7 +9314,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9088,7 +9462,7 @@ static const char np_src_38[] =
     "}\n"
     "\n";
 
-static const char np_src_39[] =
+static const char np_src_41[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9112,7 +9486,7 @@ static const char np_src_39[] =
     "}\n"
     "\n";
 
-static const char np_src_40[] =
+static const char np_src_42[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9328,7 +9702,7 @@ static const char np_src_40[] =
     "}\n"
     "\n";
 
-static const char np_src_41[] =
+static const char np_src_43[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9391,7 +9765,7 @@ static const char np_src_41[] =
     "}\n"
     "\n";
 
-static const char np_src_42[] =
+static const char np_src_44[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9496,7 +9870,7 @@ static const char np_src_42[] =
     "}\n"
     "\n";
 
-static const char np_src_43[] =
+static const char np_src_45[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9505,7 +9879,7 @@ static const char np_src_43[] =
     "}\n"
     "\n";
 
-static const char np_src_44[] =
+static const char np_src_46[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9526,7 +9900,7 @@ static const char np_src_44[] =
     "}\n"
     "\n";
 
-static const char np_src_45[] =
+static const char np_src_47[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9713,7 +10087,7 @@ static const char np_src_45[] =
     "}\n"
     "\n";
 
-static const char np_src_46[] =
+static const char np_src_48[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9961,7 +10335,7 @@ static const char np_src_46[] =
     "}\n"
     "\n";
 
-static const char np_src_47[] =
+static const char np_src_49[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10004,7 +10378,7 @@ static const char np_src_47[] =
     "}\n"
     "\n";
 
-static const char np_src_48[] =
+static const char np_src_50[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10068,7 +10442,7 @@ static const char np_src_48[] =
     "}\n"
     "\n";
 
-static const char np_src_49[] =
+static const char np_src_51[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10299,7 +10673,7 @@ static const char np_src_49[] =
     "}\n"
     "\n";
 
-static const char np_src_50[] =
+static const char np_src_52[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10446,53 +10820,55 @@ static const np_library_entry np_library[] = {
     {"APIRequestContext", np_src_1, sizeof(np_src_1) - 1},
     {"APIResponse", np_src_2, sizeof(np_src_2) - 1},
     {"APIResponseAssertions", np_src_3, sizeof(np_src_3) - 1},
-    {"Assertions", np_src_4, sizeof(np_src_4) - 1},
-    {"BlockingTransport", np_src_5, sizeof(np_src_5) - 1},
-    {"Browser", np_src_6, sizeof(np_src_6) - 1},
-    {"BrowserContext", np_src_7, sizeof(np_src_7) - 1},
-    {"BrowserType", np_src_8, sizeof(np_src_8) - 1},
-    {"CDPSession", np_src_9, sizeof(np_src_9) - 1},
-    {"Clock", np_src_10, sizeof(np_src_10) - 1},
-    {"Connection", np_src_11, sizeof(np_src_11) - 1},
-    {"ConsoleMessage", np_src_12, sizeof(np_src_12) - 1},
-    {"CookieJar", np_src_13, sizeof(np_src_13) - 1},
-    {"Dialog", np_src_14, sizeof(np_src_14) - 1},
-    {"Download", np_src_15, sizeof(np_src_15) - 1},
-    {"ElementHandle", np_src_16, sizeof(np_src_16) - 1},
-    {"EventEmitter", np_src_17, sizeof(np_src_17) - 1},
-    {"Exception", np_src_18, sizeof(np_src_18) - 1},
-    {"Expect", np_src_19, sizeof(np_src_19) - 1},
-    {"ExpectError", np_src_20, sizeof(np_src_20) - 1},
-    {"FileChooser", np_src_21, sizeof(np_src_21) - 1},
-    {"Frame", np_src_22, sizeof(np_src_22) - 1},
-    {"FrameLocator", np_src_23, sizeof(np_src_23) - 1},
-    {"GenericAssertions", np_src_24, sizeof(np_src_24) - 1},
-    {"Har", np_src_25, sizeof(np_src_25) - 1},
-    {"Injected", np_src_26, sizeof(np_src_26) - 1},
-    {"JSError", np_src_27, sizeof(np_src_27) - 1},
-    {"JSHandle", np_src_28, sizeof(np_src_28) - 1},
-    {"Keyboard", np_src_29, sizeof(np_src_29) - 1},
-    {"Locator", np_src_30, sizeof(np_src_30) - 1},
-    {"LocatorAssertions", np_src_31, sizeof(np_src_31) - 1},
-    {"Mouse", np_src_32, sizeof(np_src_32) - 1},
-    {"Page", np_src_33, sizeof(np_src_33) - 1},
-    {"PageAssertions", np_src_34, sizeof(np_src_34) - 1},
-    {"Playwright", np_src_35, sizeof(np_src_35) - 1},
-    {"Request", np_src_36, sizeof(np_src_36) - 1},
-    {"Response", np_src_37, sizeof(np_src_37) - 1},
-    {"Route", np_src_38, sizeof(np_src_38) - 1},
-    {"RouteHandler", np_src_39, sizeof(np_src_39) - 1},
-    {"Screenshots", np_src_40, sizeof(np_src_40) - 1},
-    {"Selectors", np_src_41, sizeof(np_src_41) - 1},
-    {"SwooleTransport", np_src_42, sizeof(np_src_42) - 1},
-    {"TimeoutError", np_src_43, sizeof(np_src_43) - 1},
-    {"Touchscreen", np_src_44, sizeof(np_src_44) - 1},
-    {"Transport", np_src_45, sizeof(np_src_45) - 1},
-    {"Util", np_src_46, sizeof(np_src_46) - 1},
-    {"Waiter", np_src_47, sizeof(np_src_47) - 1},
-    {"WebSocket", np_src_48, sizeof(np_src_48) - 1},
-    {"WebSocketRoute", np_src_49, sizeof(np_src_49) - 1},
-    {"Worker", np_src_50, sizeof(np_src_50) - 1}
+    {"Accessibility", np_src_4, sizeof(np_src_4) - 1},
+    {"Assertions", np_src_5, sizeof(np_src_5) - 1},
+    {"BlockingTransport", np_src_6, sizeof(np_src_6) - 1},
+    {"Browser", np_src_7, sizeof(np_src_7) - 1},
+    {"BrowserContext", np_src_8, sizeof(np_src_8) - 1},
+    {"BrowserType", np_src_9, sizeof(np_src_9) - 1},
+    {"CDPSession", np_src_10, sizeof(np_src_10) - 1},
+    {"Clock", np_src_11, sizeof(np_src_11) - 1},
+    {"Connection", np_src_12, sizeof(np_src_12) - 1},
+    {"ConsoleMessage", np_src_13, sizeof(np_src_13) - 1},
+    {"CookieJar", np_src_14, sizeof(np_src_14) - 1},
+    {"Coverage", np_src_15, sizeof(np_src_15) - 1},
+    {"Dialog", np_src_16, sizeof(np_src_16) - 1},
+    {"Download", np_src_17, sizeof(np_src_17) - 1},
+    {"ElementHandle", np_src_18, sizeof(np_src_18) - 1},
+    {"EventEmitter", np_src_19, sizeof(np_src_19) - 1},
+    {"Exception", np_src_20, sizeof(np_src_20) - 1},
+    {"Expect", np_src_21, sizeof(np_src_21) - 1},
+    {"ExpectError", np_src_22, sizeof(np_src_22) - 1},
+    {"FileChooser", np_src_23, sizeof(np_src_23) - 1},
+    {"Frame", np_src_24, sizeof(np_src_24) - 1},
+    {"FrameLocator", np_src_25, sizeof(np_src_25) - 1},
+    {"GenericAssertions", np_src_26, sizeof(np_src_26) - 1},
+    {"Har", np_src_27, sizeof(np_src_27) - 1},
+    {"Injected", np_src_28, sizeof(np_src_28) - 1},
+    {"JSError", np_src_29, sizeof(np_src_29) - 1},
+    {"JSHandle", np_src_30, sizeof(np_src_30) - 1},
+    {"Keyboard", np_src_31, sizeof(np_src_31) - 1},
+    {"Locator", np_src_32, sizeof(np_src_32) - 1},
+    {"LocatorAssertions", np_src_33, sizeof(np_src_33) - 1},
+    {"Mouse", np_src_34, sizeof(np_src_34) - 1},
+    {"Page", np_src_35, sizeof(np_src_35) - 1},
+    {"PageAssertions", np_src_36, sizeof(np_src_36) - 1},
+    {"Playwright", np_src_37, sizeof(np_src_37) - 1},
+    {"Request", np_src_38, sizeof(np_src_38) - 1},
+    {"Response", np_src_39, sizeof(np_src_39) - 1},
+    {"Route", np_src_40, sizeof(np_src_40) - 1},
+    {"RouteHandler", np_src_41, sizeof(np_src_41) - 1},
+    {"Screenshots", np_src_42, sizeof(np_src_42) - 1},
+    {"Selectors", np_src_43, sizeof(np_src_43) - 1},
+    {"SwooleTransport", np_src_44, sizeof(np_src_44) - 1},
+    {"TimeoutError", np_src_45, sizeof(np_src_45) - 1},
+    {"Touchscreen", np_src_46, sizeof(np_src_46) - 1},
+    {"Transport", np_src_47, sizeof(np_src_47) - 1},
+    {"Util", np_src_48, sizeof(np_src_48) - 1},
+    {"Waiter", np_src_49, sizeof(np_src_49) - 1},
+    {"WebSocket", np_src_50, sizeof(np_src_50) - 1},
+    {"WebSocketRoute", np_src_51, sizeof(np_src_51) - 1},
+    {"Worker", np_src_52, sizeof(np_src_52) - 1}
 };
 
 #endif

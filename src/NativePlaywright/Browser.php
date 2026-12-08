@@ -21,6 +21,8 @@ final class Browser
     private ?BrowserContext $defaultContext = null;
     /** @var array<string, array{0:Worker,1:BrowserContext}> */
     private array $serviceWorkers = [];
+    private ?Waiter $tracingDone = null;
+    private string $tracingPath = '';
 
     public function __construct(private Transport $t, private Connection $conn, private array $launchOptions)
     {
@@ -222,6 +224,9 @@ final class Browser
                 }
                 $this->t->offSession($sid);
                 break;
+            case 'Tracing.tracingComplete':
+                $this->tracingDone?->resolve((string)($p['stream'] ?? ''));
+                break;
             case 'Browser.downloadWillBegin':
                 $page = $this->pageForFrame((string)$p['frameId']);
                 if ($page !== null) {
@@ -326,6 +331,56 @@ final class Browser
         }
         $this->t->close();
         $this->didDisconnect();
+    }
+
+    /**
+     * Start a Chromium performance trace (open it in Chrome DevTools > Performance).
+     * options: path (write the trace there on stop), screenshots (bool), categories (list<string>)
+     */
+    public function startTracing(?Page $page = null, array $options = []): void
+    {
+        if ($this->tracingDone !== null) {
+            throw new Exception('Cannot start recording trace while already recording trace.');
+        }
+        $categories = (array)($options['categories'] ?? ['-*', 'devtools.timeline', 'v8.execute', 'disabled-by-default-devtools.timeline',
+            'disabled-by-default-devtools.timeline.frame', 'toplevel', 'blink.console', 'blink.user_timing', 'latencyInfo',
+            'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-v8.cpu_profiler']);
+        if (!empty($options['screenshots'])) {
+            $categories[] = 'disabled-by-default-devtools.screenshot';
+        }
+        $this->tracingPath = (string)($options['path'] ?? '');
+        $this->tracingDone = $this->t->newWaiter();
+        $this->send('Tracing.start', ['transferMode' => 'ReturnAsStream', 'traceConfig' => ['includedCategories' => array_values(array_filter($categories, static fn($c) => $c !== '-*')),
+            'excludedCategories' => in_array('-*', $categories, true) ? ['*'] : []]]);
+    }
+
+    /** Stop the trace; returns the trace JSON (and writes it to the path given to startTracing()). */
+    public function stopTracing(): string
+    {
+        $w = $this->tracingDone;
+        if ($w === null) {
+            throw new Exception('Tracing is not started');
+        }
+        $this->send('Tracing.end');
+        try {
+            $stream = (string)$this->t->await($w, 60.0, 'browser.stopTracing');
+        } finally {
+            $this->tracingDone = null;
+        }
+        $data = '';
+        while (true) {
+            $r = $this->send('IO.read', ['handle' => $stream, 'size' => 1048576]);
+            $chunk = (string)($r['data'] ?? '');
+            $data .= !empty($r['base64Encoded']) ? (string)base64_decode($chunk) : $chunk;
+            if (!empty($r['eof'])) {
+                break;
+            }
+        }
+        $this->send('IO.close', ['handle' => $stream]);
+        if ($this->tracingPath !== '') {
+            file_put_contents($this->tracingPath, $data);
+        }
+        return $data;
     }
 
     public function newBrowserCDPSession(): CDPSession
