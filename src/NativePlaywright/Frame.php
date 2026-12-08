@@ -145,6 +145,20 @@ final class Frame
         return Util::remoteValue($this->utilCall($expression, true));
     }
 
+    /** @internal */
+    public function ensureUtilContext(): int
+    {
+        return $this->ensureUtil();
+    }
+
+    /** @internal main-world element objectId -> the same element in the utility world */
+    public function adoptToUtil(string $objectId): string
+    {
+        $node = (array)($this->page->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
+        $r = $this->page->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->ensureUtil()]);
+        return (string)$r['object']['objectId'];
+    }
+
     public function mainContextId(): int
     {
         if ($this->mainContext === 0) {
@@ -332,7 +346,7 @@ final class Frame
         for ($attempt = 0; ; $attempt++) {
             try {
                 if (Util::isFunction($js)) {
-                    return $this->page->callFunction($js, [['value' => $arg]], '', $this->mainContextId());
+                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), false, $this);
                 }
                 // by reference first: primitives come back inline (1 round trip), objects get serialized safely
                 $p = ['expression' => $js, 'returnByValue' => false, 'awaitPromise' => true];
@@ -362,6 +376,42 @@ final class Frame
                 throw $e;
             }
         }
+    }
+
+    /** Like evaluate(), but returns a handle to the result. */
+    public function evaluateHandle(string $js, mixed $arg = null): JSHandle
+    {
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                if (Util::isFunction($js)) {
+                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), true, $this);
+                }
+                $r = $this->page->send('Runtime.evaluate', ['expression' => $js, 'contextId' => $this->mainContextId(), 'returnByValue' => false, 'awaitPromise' => true]);
+                if (isset($r['exceptionDetails'])) {
+                    $d = (array)$r['exceptionDetails'];
+                    throw new Exception('evaluateHandle: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
+                }
+                return $this->page->wrapHandle((array)$r['result'], $this);
+            } catch (Exception $e) {
+                if ($attempt < 3 && self::isContextLost($e->getMessage())) {
+                    $this->mainContext = 0;
+                    continue;
+                }
+                throw $e;
+            }
+        }
+    }
+
+    /** First element matching $selector (no waiting), or null. */
+    public function querySelector(string $selector): ?ElementHandle
+    {
+        return (new Locator($this, $selector))->first()->elementHandleNow();
+    }
+
+    /** @return list<ElementHandle> */
+    public function querySelectorAll(string $selector): array
+    {
+        return (new Locator($this, $selector))->elementHandles();
     }
 
     /** options: timeout (ms), polling ('raf' | ms). Returns the truthy value. */
@@ -593,13 +643,13 @@ final class Frame
         return $this->locator($selector)->isChecked($options);
     }
 
-    /** options: state (attached|detached|visible|hidden), timeout. Returns a Locator for the element (or null for detached/hidden). */
-    public function waitForSelector(string $selector, array $options = []): ?Locator
+    /** options: state (attached|detached|visible|hidden), timeout. Returns the element (null for detached/hidden). */
+    public function waitForSelector(string $selector, array $options = []): ?ElementHandle
     {
         $loc = $this->locator($selector);
         $loc->waitFor($options);
         $state = (string)($options['state'] ?? 'visible');
-        return ($state === 'detached' || $state === 'hidden') ? null : $loc;
+        return ($state === 'detached' || $state === 'hidden') ? null : $loc->first()->elementHandle($options);
     }
 
     /** Run $js(element, $arg) on the first match (no waiting). */

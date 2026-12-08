@@ -103,6 +103,72 @@ final class Page
         return Util::remoteValue((array)$r['result']);
     }
 
+    private static function packArg(mixed $v, array &$handles): mixed
+    {
+        if ($v instanceof JSHandle) {
+            $handles[] = $v;
+            return ['__pwlite_h' => count($handles) - 1];
+        }
+        if (is_array($v)) {
+            $o = [];
+            foreach ($v as $k => $x) {
+                $o[$k] = self::packArg($x, $handles);
+            }
+            return $o;
+        }
+        return $v;
+    }
+
+    /**
+     * @internal Call a user-supplied JS function. $lead handles are passed first (e.g. the element for
+     * locator.evaluate), then $arg, which may contain JSHandles anywhere inside arrays.
+     * Returns a plain value, or a JSHandle when $returnHandle.
+     * @param list<JSHandle> $lead
+     */
+    public function callUserFunction(string $js, mixed $arg, array $lead, string $objectId, int $contextId, bool $returnHandle, Frame $frame): mixed
+    {
+        $handles = [];
+        $packed = self::packArg($arg, $handles);
+        $params = [];
+        $args = [];
+        foreach ($lead as $i => $h) {
+            $params[] = 'l' . $i;
+            $args[] = $h->asCallArgument();
+        }
+        $args[] = ['value' => $packed];
+        foreach ($handles as $h) {
+            $args[] = $h->asCallArgument();
+        }
+        $fn = Util::isFunction($js) ? $js : '() => (' . $js . ')';
+        $call = implode(', ', array_merge($params, ['rev(__a)']));
+        $decl = 'async function (' . implode(', ', array_merge($params, ['__a', '...__h'])) . ') {'
+            . ' const rev = v => { if (v && typeof v === "object") { if (Array.isArray(v)) return v.map(rev); const k = Object.keys(v);'
+            . ' if (k.length === 1 && k[0] === "__pwlite_h") return __h[v.__pwlite_h]; const o = {}; for (const x of k) o[x] = rev(v[x]); return o; } return v; };'
+            . ' const f = (' . $fn . '); const r = typeof f === "function" ? await f(' . $call . ') : f;'
+            . ' return ' . ($returnHandle ? 'r' : '(' . Util::SERIALIZER . ')(r)') . '; }';
+        $p = ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];
+        if ($objectId !== '') {
+            $p['objectId'] = $objectId;
+        } else {
+            $p['executionContextId'] = $contextId;
+        }
+        $r = $this->send('Runtime.callFunctionOn', $p);
+        if (isset($r['exceptionDetails'])) {
+            $d = (array)$r['exceptionDetails'];
+            throw new Exception('evaluate: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
+        }
+        return $returnHandle ? $this->wrapHandle((array)$r['result'], $frame) : Util::remoteValue((array)$r['result']);
+    }
+
+    /** @internal CDP RemoteObject -> JSHandle / ElementHandle */
+    public function wrapHandle(array $remote, Frame $frame): JSHandle
+    {
+        if (($remote['subtype'] ?? '') === 'node' && isset($remote['objectId'])) {
+            return new ElementHandle($frame, $remote);
+        }
+        return new JSHandle($frame, $remote);
+    }
+
     /** Seconds; options['timeout'] in ms (0 = no timeout). */
     public function timeoutSeconds(array $options = []): float
     {
@@ -1119,6 +1185,24 @@ final class Page
         return $this->mainFrame()->waitForFunction($js, $arg, $options);
     }
 
+    /** Like evaluate(), but returns a handle to the result instead of a copy. */
+    public function evaluateHandle(string $js, mixed $arg = null): JSHandle
+    {
+        return $this->mainFrame()->evaluateHandle($js, $arg);
+    }
+
+    /** First element matching $selector (no waiting), or null. Playwright's page.$() */
+    public function querySelector(string $selector): ?ElementHandle
+    {
+        return $this->mainFrame()->querySelector($selector);
+    }
+
+    /** @return list<ElementHandle> Playwright's page.$$() */
+    public function querySelectorAll(string $selector): array
+    {
+        return $this->mainFrame()->querySelectorAll($selector);
+    }
+
     public function addScriptTag(array $options): void
     {
         $this->mainFrame()->addScriptTag($options);
@@ -1306,7 +1390,7 @@ final class Page
         return $this->mainFrame()->isChecked($selector, $options);
     }
 
-    public function waitForSelector(string $selector, array $options = []): ?Locator
+    public function waitForSelector(string $selector, array $options = []): ?ElementHandle
     {
         return $this->mainFrame()->waitForSelector($selector, $options);
     }

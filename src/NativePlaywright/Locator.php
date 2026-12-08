@@ -750,10 +750,76 @@ final class Locator
             }
             $main = $f->adoptToMain((string)$obj['objectId']);
             $fn = Util::isFunction($js) ? $js : '(el) => (' . $js . ')';
-            $v = $f->page()->callFunction($fn, [['objectId' => $main], ['value' => $arg]], $main);
+            $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);
+            $v = $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, false, $f);
             $f->page()->releaseObject($main);
             return ['ok' => $v];
         });
+    }
+
+    /** Like evaluate(), but returns a handle to the result. */
+    public function evaluateHandle(string $js, mixed $arg = null, array $options = []): JSHandle
+    {
+        return $this->retrying('locator.evaluateHandle', $options, static function (Frame $f, string $sel) use ($js, $arg): array {
+            $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);
+            if (!isset($obj['objectId'])) {
+                return ['retry' => 'waiting for ' . $sel];
+            }
+            $main = $f->adoptToMain((string)$obj['objectId']);
+            $fn = Util::isFunction($js) ? $js : '(el) => (' . $js . ')';
+            $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);
+            return ['ok' => $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, true, $f)];
+        });
+    }
+
+    /** Wait for the (single, strict) element and return a handle to it. options: timeout */
+    public function elementHandle(array $options = []): ElementHandle
+    {
+        return $this->retrying('locator.elementHandle', $options, static function (Frame $f, string $sel): array {
+            $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);
+            if (!isset($obj['objectId'])) {
+                return ['retry' => 'waiting for ' . $sel];
+            }
+            $main = $f->adoptToMain((string)$obj['objectId']);
+            return ['ok' => new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main])];
+        });
+    }
+
+    /** @internal no waiting: the element, or null */
+    public function elementHandleNow(): ?ElementHandle
+    {
+        $r = $this->resolve();
+        if ($r === null) {
+            return null;
+        }
+        [$f, $sel] = $r;
+        $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);
+        if (!isset($obj['objectId'])) {
+            return null;
+        }
+        return new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$obj['objectId'])]);
+    }
+
+    /** @return list<ElementHandle> all matching elements (no waiting) */
+    public function elementHandles(): array
+    {
+        $r = $this->resolve();
+        if ($r === null) {
+            return [];
+        }
+        [$f, $sel] = $r;
+        $page = $f->page();
+        $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);
+        $props = (array)($page->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
+        $out = [];
+        foreach ($props as $p) {
+            if (is_numeric($p['name'] ?? '') && isset($p['value']['objectId'])) {
+                $out[(int)$p['name']] = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$p['value']['objectId'])]);
+            }
+        }
+        $page->releaseObject((string)$arr['objectId']);
+        ksort($out);
+        return array_values($out);
     }
 
     /** Run $js with the array of all matching elements. */

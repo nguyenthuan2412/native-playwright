@@ -17,7 +17,7 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
       `toHaveId`, `toHaveCount`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`,
       `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toMatchAriaSnapshot`, `toHaveScreenshot`),
       page (`toHaveTitle`, `toHaveURL`, `toHaveScreenshot`), API response (`toBeOK`), `not`, `soft`, custom timeout/message
-- [ ] `JSHandle` / `ElementHandle` (`evaluateHandle`, `$`, `$$`, `$eval`, `$$eval`, `jsonValue`, `getProperty`,
+- [x] `JSHandle` / `ElementHandle` (`evaluateHandle`, `$`, `$$`, `$eval`, `$$eval`, `jsonValue`, `getProperty`,
       `getProperties`, `asElement`, `dispose`, element actions and queries, `locator.elementHandle(s)`)
 - [ ] `selectors.register()` custom selector engines; `selectors.setTestIdAttribute()`
 - [ ] Launch `channel` (`chrome`, `chrome-beta`, `msedge`, …), `env`, `handleSIGINT/TERM/HUP`, `tracesDir`

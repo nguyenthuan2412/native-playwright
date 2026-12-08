@@ -36,7 +36,7 @@ function splitChain(sel) {
   if (cur.trim()) parts.push(cur.trim());
   return parts.map(parsePart);
 }
-const ENGINES = new Set(['css', 'text', 'xpath', 'id', 'data-testid', 'data-test-id', 'data-test', 'role', 'nth', 'visible',
+const ENGINES = new Set(['css', 'text', 'xpath', 'id', 'data-testid', 'data-test-id', 'data-test', 'role', 'nth', 'visible', 'internal:handle',
   'internal:text', 'internal:has-text', 'internal:has-not-text', 'internal:has', 'internal:has-not', 'internal:and',
   'internal:or', 'internal:label', 'internal:attr', 'internal:role', 'internal:testid', 'internal:control']);
 function parsePart(p) {
@@ -352,6 +352,11 @@ function query(selector, root) {
     if (engine === 'internal:and') { const other = new Set(prev.flatMap(r => query(JSON.parse(body), r))); roots = roots.filter(e => other.has(e)); continue; }
     if (engine === 'internal:or') { roots = sortDoc([...roots, ...prev.flatMap(r => query(JSON.parse(body), r))]); continue; }
     if (engine === 'internal:control') throw new Error('internal:control must be handled by the driver');
+    if (engine === 'internal:handle') {
+      const ref = handles.get(+body); const e = ref && ref.deref();
+      if (!e || !e.isConnected) throw new Error('Element is not attached to the DOM');
+      prev = roots; roots = [e]; continue;
+    }
     prev = roots;
     roots = runEngine(part, roots, prev, cache);
   }
@@ -377,8 +382,12 @@ function hitTarget(el, x, y) {
 }
 const NEEDS_ENABLED = new Set(['click', 'dblclick', 'check', 'uncheck', 'tap', 'fill', 'selectOption', 'clear', 'setInputFiles', 'selectText', 'dragTo']);
 
+// ElementHandle registry: id -> WeakRef(element), so handles can reuse every locator action
+const handles = new Map(); let handleSeq = 0;
 const api = {
   query, describe,
+  register(el) { const id = ++handleSeq; handles.set(id, new WeakRef(el)); return id; },
+  unregister(id) { handles.delete(id); },
   one(sel, strict) {
     const els = query(sel);
     if (strict && els.length > 1) throw new Error(`strict mode violation: "${sel}" resolved to ${els.length} elements:\n` + els.slice(0, 10).map((e, i) => `    ${i + 1}) ${describe(e)}`).join('\n'));

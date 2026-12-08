@@ -565,6 +565,76 @@ function suite(): void
         $p->close();
     });
 
+
+    check('handles: JSHandle values and properties', function () use ($browser) {
+        $p = $browser->newPage();
+        $h = $p->evaluateHandle('() => ({ a: 1, b: [1, 2], s: "x" })');
+        ok($h instanceof NativePlaywright\JSHandle && $h->asElement() === null);
+        eq($h->getProperty('a')->jsonValue(), 1);
+        eq(array_keys($h->getProperties()), ['a', 'b', 's']);
+        eq($h->jsonValue(), ['a' => 1, 'b' => [1, 2], 's' => 'x']);
+        eq($h->evaluate('(o, k) => o[k].length', 'b'), 2);
+        eq($p->evaluateHandle('41 + 1')->jsonValue(), 42);
+        $h->dispose();
+        $p->close();
+    });
+
+    check('handles: ElementHandle queries, args and actions', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<ul><li>Apple</li><li>Banana</li></ul><input id=t><input id=c type=checkbox>'
+            . '<button onclick="this.textContent=\'clicked\'">btn</button><iframe srcdoc="<p>in frame</p>"></iframe>');
+        $li = $p->querySelector('li');
+        ok($li instanceof NativePlaywright\ElementHandle);
+        eq($li->textContent(), 'Apple');
+        eq(count($p->querySelectorAll('li')), 2);
+        eq($p->querySelector('#nope'), null);
+        $ul = $p->querySelector('ul');
+        eq($ul->querySelector('li:last-child')->innerText(), 'Banana');
+        eq($ul->evalOnSelectorAll('li', 'els => els.length'), 2);
+        eq($p->evaluate('(el) => el.tagName', $li), 'LI');
+        $all = $p->querySelectorAll('li');
+        eq($p->evaluate('([a, b]) => a.textContent + "+" + b.textContent', [$all[0], $all[1]]), 'Apple+Banana');
+        eq($p->evaluate('(o) => o.el.textContent', ['el' => $all[1]]), 'Banana');
+        $p->querySelector('#t')->fill('typed');
+        eq($p->locator('#t')->inputValue(), 'typed');
+        $c = $p->querySelector('#c');
+        $c->check();
+        ok($c->isChecked());
+        $b = $p->querySelector('button');
+        $b->click();
+        eq($b->textContent(), 'clicked');
+        ok($b->boundingBox() !== null);
+        eq(substr($b->screenshot(), 1, 3), 'PNG');
+        $frameEl = $p->querySelector('iframe');
+        $p->waitForFunction('() => document.querySelector("iframe").contentDocument?.querySelector("p")');
+        eq($frameEl->contentFrame()?->locator('p')->textContent(), 'in frame');
+        ok($li->ownerFrame() === $p->mainFrame());
+        $p->close();
+    });
+
+    check('handles: locator handles, waiting, stale handles', function () use ($browser) {
+        $p = $browser->newPage();
+        $p->setContent('<div id=a>A</div><div class=x>1</div><div class=x>2</div><div id=late hidden>late</div>'
+            . '<script>setTimeout(() => late.hidden = false, 300)</script>');
+        eq($p->locator('#a')->elementHandle()->textContent(), 'A');
+        eq(count($p->locator('.x')->elementHandles()), 2);
+        eq($p->locator('#a')->evaluateHandle('el => el.id')->jsonValue(), 'a');
+        $late = $p->querySelector('#late');
+        $late->waitForElementState('visible');
+        ok($late->isVisible());
+        $h = $p->waitForSelector('.x >> nth=1');
+        eq($h?->textContent(), '2');
+        $a = $p->querySelector('#a');
+        $p->evaluate('() => document.getElementById("a").remove()');
+        try {
+            $a->click(['timeout' => 500]);
+            throw new RuntimeException('stale handle should fail');
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), 'not attached'), $e->getMessage());
+        }
+        $p->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

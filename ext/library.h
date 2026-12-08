@@ -1559,6 +1559,161 @@ static const char np_src_11[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
+    "/**\n"
+    " * A reference to a DOM element (Playwright ElementHandle). Prefer Locator in new code: a handle points at one\n"
+    " * element instance and goes stale when the page re-renders it.\n"
+    " * Actions reuse the Locator machinery (auto-waiting, actionability) through an internal selector.\n"
+    " */\n"
+    "final class ElementHandle extends JSHandle\n"
+    "{\n"
+    "    private int $registeredId = 0;\n"
+    "    private int $registeredContext = 0;\n"
+    "\n"
+    "    public function asElement(): \077ElementHandle\n"
+    "    {\n"
+    "        return $this;\n"
+    "    }\n"
+    "\n"
+    "    /** @internal a Locator that resolves to exactly this element */\n"
+    "    public function locator(): Locator\n"
+    "    {\n"
+    "        $ctx = $this->frame->ensureUtilContext();\n"
+    "        if ($this->registeredId === 0 || $this->registeredContext !== $ctx) {\n"
+    "            $util = $this->frame->adoptToUtil($this->objectId());\n"
+    "            $this->registeredId = (int)$this->frame->page()->callFunction('function () { return __pwlite.register(this); }', [], $util);\n"
+    "            $this->frame->page()->releaseObject($util);\n"
+    "            $this->registeredContext = $ctx;\n"
+    "        }\n"
+    "        return new Locator($this->frame, 'internal:handle=' . $this->registeredId);\n"
+    "    }\n"
+    "\n"
+    "    private function scoped(string $selector): Locator\n"
+    "    {\n"
+    "        return new Locator($this->frame, $this->locator()->selector() . ' >> ' . $selector);\n"
+    "    }\n"
+    "\n"
+    "    // ------------------------------------------------------------ queries inside the element\n"
+    "\n"
+    "    public function querySelector(string $selector): \077ElementHandle\n"
+    "    {\n"
+    "        return $this->scoped($selector)->first()->elementHandleNow();\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<ElementHandle> */\n"
+    "    public function querySelectorAll(string $selector): array\n"
+    "    {\n"
+    "        return $this->scoped($selector)->elementHandles();\n"
+    "    }\n"
+    "\n"
+    "    public function evalOnSelector(string $selector, string $js, mixed $arg = null): mixed\n"
+    "    {\n"
+    "        return $this->scoped($selector)->first()->evaluate($js, $arg, ['timeout' => 0]);\n"
+    "    }\n"
+    "\n"
+    "    public function evalOnSelectorAll(string $selector, string $js, mixed $arg = null): mixed\n"
+    "    {\n"
+    "        return $this->scoped($selector)->evaluateAll($js, $arg);\n"
+    "    }\n"
+    "\n"
+    "    /** options: state (attached|detached|visible|hidden), timeout */\n"
+    "    public function waitForSelector(string $selector, array $options = []): \077ElementHandle\n"
+    "    {\n"
+    "        $l = $this->scoped($selector);\n"
+    "        $l->waitFor($options);\n"
+    "        $state = (string)($options['state'] \077\077 'visible');\n"
+    "        return ($state === 'detached' || $state === 'hidden') \077 null : $l->first()->elementHandle($options);\n"
+    "    }\n"
+    "\n"
+    "    /** state: visible | hidden | stable | enabled | disabled | editable. options: timeout */\n"
+    "    public function waitForElementState(string $state, array $options = []): void\n"
+    "    {\n"
+    "        $l = $this->locator();\n"
+    "        $page = $this->frame->page();\n"
+    "        $timeout = $page->timeoutSeconds($options);\n"
+    "        $deadline = microtime(true) + $timeout;\n"
+    "        while (true) {\n"
+    "            $ok = match ($state) {\n"
+    "                'visible' => $l->isVisible(),\n"
+    "                'hidden' => $l->isHidden(),\n"
+    "                'enabled' => $l->isEnabled(['timeout' => 0]),\n"
+    "                'disabled' => $l->isDisabled(['timeout' => 0]),\n"
+    "                'editable' => $l->isEditable(['timeout' => 0]),\n"
+    "                'stable' => $this->isStable(),\n"
+    "                default => throw new Exception(\"Unknown element state: $state\"),\n"
+    "            };\n"
+    "            if ($ok) {\n"
+    "                return;\n"
+    "            }\n"
+    "            if ($timeout > 0 && microtime(true) >= $deadline) {\n"
+    "                throw new TimeoutError(sprintf('elementHandle.waitForElementState: Timeout %dms exceeded waiting for \"%s\".', (int)($timeout * 1000), $state));\n"
+    "            }\n"
+    "            $page->waitForTimeout(50);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    private function isStable(): bool\n"
+    "    {\n"
+    "        return (bool)$this->evaluate('async (e) => { const r1 = e.getBoundingClientRect(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));'\n"
+    "            . ' const r2 = e.getBoundingClientRect(); return r1.x === r2.x && r1.y === r2.y && r1.width === r2.width && r1.height === r2.height; }');\n"
+    "    }\n"
+    "\n"
+    "    /** The frame this element belongs to. */\n"
+    "    public function ownerFrame(): Frame\n"
+    "    {\n"
+    "        return $this->frame;\n"
+    "    }\n"
+    "\n"
+    "    /** For <iframe>/<frame> elements: the frame inside, otherwise null. */\n"
+    "    public function contentFrame(): \077Frame\n"
+    "    {\n"
+    "        $node = (array)($this->frame->page()->send('DOM.describeNode', ['objectId' => $this->objectId()])['node'] \077\077 []);\n"
+    "        $fid = (string)($node['frameId'] \077\077 '');\n"
+    "        return $fid === '' \077 null : $this->frame->page()->frameById($fid);\n"
+    "    }\n"
+    "\n"
+    "    // ------------------------------------------------------------ actions & reads (same options as Locator)\n"
+    "\n"
+    "    public function click(array $options = []): void { $this->locator()->click($options); }\n"
+    "    public function dblclick(array $options = []): void { $this->locator()->dblclick($options); }\n"
+    "    public function tap(array $options = []): void { $this->locator()->tap($options); }\n"
+    "    public function hover(array $options = []): void { $this->locator()->hover($options); }\n"
+    "    public function fill(string $value, array $options = []): void { $this->locator()->fill($value, $options); }\n"
+    "    public function type(string $text, array $options = []): void { $this->locator()->pressSequentially($text, $options); }\n"
+    "    public function press(string $key, array $options = []): void { $this->locator()->press($key, $options); }\n"
+    "    public function focus(): void { $this->locator()->focus(); }\n"
+    "    public function check(array $options = []): void { $this->locator()->check($options); }\n"
+    "    public function uncheck(array $options = []): void { $this->locator()->uncheck($options); }\n"
+    "    public function setChecked(bool $checked, array $options = []): void { $this->locator()->setChecked($checked, $options); }\n"
+    "    public function selectOption(string|array $values, array $options = []): array { return $this->locator()->selectOption($values, $options); }\n"
+    "    public function selectText(array $options = []): void { $this->locator()->selectText($options); }\n"
+    "    public function setInputFiles(string|array $files, array $options = []): void { $this->locator()->setInputFiles($files, $options); }\n"
+    "    public function dispatchEvent(string $type, array $eventInit = []): void { $this->locator()->dispatchEvent($type, $eventInit); }\n"
+    "    public function scrollIntoViewIfNeeded(array $options = []): void { $this->locator()->scrollIntoViewIfNeeded($options); }\n"
+    "    public function screenshot(array $options = []): string { return $this->locator()->screenshot($options); }\n"
+    "    public function boundingBox(): \077array { return $this->locator()->boundingBox(['timeout' => 0]); }\n"
+    "    public function textContent(): \077string { return $this->locator()->textContent(); }\n"
+    "    public function innerText(): string { return $this->locator()->innerText(); }\n"
+    "    public function innerHTML(): string { return $this->locator()->innerHTML(); }\n"
+    "    public function getAttribute(string $name): \077string { return $this->locator()->getAttribute($name); }\n"
+    "    public function inputValue(array $options = []): string { return $this->locator()->inputValue($options); }\n"
+    "    public function isVisible(): bool { return $this->locator()->isVisible(); }\n"
+    "    public function isHidden(): bool { return $this->locator()->isHidden(); }\n"
+    "    public function isEnabled(): bool { return $this->locator()->isEnabled(); }\n"
+    "    public function isDisabled(): bool { return $this->locator()->isDisabled(); }\n"
+    "    public function isEditable(): bool { return $this->locator()->isEditable(); }\n"
+    "    public function isChecked(): bool { return $this->locator()->isChecked(); }\n"
+    "\n"
+    "    public function __toString(): string\n"
+    "    {\n"
+    "        return 'JSHandle@node';\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_12[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
     "/** on/once/off/emit + waitForEvent/expectEvent, Playwright style. */\n"
     "trait EventEmitter\n"
     "{\n"
@@ -1665,7 +1820,7 @@ static const char np_src_11[] =
     "}\n"
     "\n";
 
-static const char np_src_12[] =
+static const char np_src_13[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1674,7 +1829,7 @@ static const char np_src_12[] =
     "}\n"
     "\n";
 
-static const char np_src_13[] =
+static const char np_src_14[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1819,7 +1974,7 @@ static const char np_src_13[] =
     "}\n"
     "\n";
 
-static const char np_src_14[] =
+static const char np_src_15[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1829,7 +1984,7 @@ static const char np_src_14[] =
     "}\n"
     "\n";
 
-static const char np_src_15[] =
+static const char np_src_16[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1857,7 +2012,7 @@ static const char np_src_15[] =
     "}\n"
     "\n";
 
-static const char np_src_16[] =
+static const char np_src_17[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2003,6 +2158,20 @@ static const char np_src_16[] =
     "    public function utilValue(string $expression): mixed\n"
     "    {\n"
     "        return Util::remoteValue($this->utilCall($expression, true));\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function ensureUtilContext(): int\n"
+    "    {\n"
+    "        return $this->ensureUtil();\n"
+    "    }\n"
+    "\n"
+    "    /** @internal main-world element objectId -> the same element in the utility world */\n"
+    "    public function adoptToUtil(string $objectId): string\n"
+    "    {\n"
+    "        $node = (array)($this->page->send('DOM.describeNode', ['objectId' => $objectId])['node'] \077\077 []);\n"
+    "        $r = $this->page->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->ensureUtil()]);\n"
+    "        return (string)$r['object']['objectId'];\n"
     "    }\n"
     "\n"
     "    public function mainContextId(): int\n"
@@ -2192,7 +2361,7 @@ static const char np_src_16[] =
     "        for ($attempt = 0; ; $attempt++) {\n"
     "            try {\n"
     "                if (Util::isFunction($js)) {\n"
-    "                    return $this->page->callFunction($js, [['value' => $arg]], '', $this->mainContextId());\n"
+    "                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), false, $this);\n"
     "                }\n"
     "                // by reference first: primitives come back inline (1 round trip), objects get serialized safely\n"
     "                $p = ['expression' => $js, 'returnByValue' => false, 'awaitPromise' => true];\n"
@@ -2222,6 +2391,42 @@ static const char np_src_16[] =
     "                throw $e;\n"
     "            }\n"
     "        }\n"
+    "    }\n"
+    "\n"
+    "    /** Like evaluate(), but returns a handle to the result. */\n"
+    "    public function evaluateHandle(string $js, mixed $arg = null): JSHandle\n"
+    "    {\n"
+    "        for ($attempt = 0; ; $attempt++) {\n"
+    "            try {\n"
+    "                if (Util::isFunction($js)) {\n"
+    "                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), true, $this);\n"
+    "                }\n"
+    "                $r = $this->page->send('Runtime.evaluate', ['expression' => $js, 'contextId' => $this->mainContextId(), 'returnByValue' => false, 'awaitPromise' => true]);\n"
+    "                if (isset($r['exceptionDetails'])) {\n"
+    "                    $d = (array)$r['exceptionDetails'];\n"
+    "                    throw new Exception('evaluateHandle: ' . (string)($d['exception']['description'] \077\077 $d['text'] \077\077 'error'));\n"
+    "                }\n"
+    "                return $this->page->wrapHandle((array)$r['result'], $this);\n"
+    "            } catch (Exception $e) {\n"
+    "                if ($attempt < 3 && self::isContextLost($e->getMessage())) {\n"
+    "                    $this->mainContext = 0;\n"
+    "                    continue;\n"
+    "                }\n"
+    "                throw $e;\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** First element matching $selector (no waiting), or null. */\n"
+    "    public function querySelector(string $selector): \077ElementHandle\n"
+    "    {\n"
+    "        return (new Locator($this, $selector))->first()->elementHandleNow();\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<ElementHandle> */\n"
+    "    public function querySelectorAll(string $selector): array\n"
+    "    {\n"
+    "        return (new Locator($this, $selector))->elementHandles();\n"
     "    }\n"
     "\n"
     "    /** options: timeout (ms), polling ('raf' | ms). Returns the truthy value. */\n"
@@ -2453,13 +2658,13 @@ static const char np_src_16[] =
     "        return $this->locator($selector)->isChecked($options);\n"
     "    }\n"
     "\n"
-    "    /** options: state (attached|detached|visible|hidden), timeout. Returns a Locator for the element (or null for detached/hidden). */\n"
-    "    public function waitForSelector(string $selector, array $options = []): \077Locator\n"
+    "    /** options: state (attached|detached|visible|hidden), timeout. Returns the element (null for detached/hidden). */\n"
+    "    public function waitForSelector(string $selector, array $options = []): \077ElementHandle\n"
     "    {\n"
     "        $loc = $this->locator($selector);\n"
     "        $loc->waitFor($options);\n"
     "        $state = (string)($options['state'] \077\077 'visible');\n"
-    "        return ($state === 'detached' || $state === 'hidden') \077 null : $loc;\n"
+    "        return ($state === 'detached' || $state === 'hidden') \077 null : $loc->first()->elementHandle($options);\n"
     "    }\n"
     "\n"
     "    /** Run $js(element, $arg) on the first match (no waiting). */\n"
@@ -2476,7 +2681,7 @@ static const char np_src_16[] =
     "}\n"
     "\n";
 
-static const char np_src_17[] =
+static const char np_src_18[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2559,7 +2764,7 @@ static const char np_src_17[] =
     "}\n"
     "\n";
 
-static const char np_src_18[] =
+static const char np_src_19[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2820,7 +3025,7 @@ static const char np_src_18[] =
     "}\n"
     "\n";
 
-static const char np_src_19[] =
+static const char np_src_20[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2859,7 +3064,7 @@ static const char np_src_19[] =
     "  if (cur.trim()) parts.push(cur.trim());\n"
     "  return parts.map(parsePart);\n"
     "}\n"
-    "const ENGINES = new Set(['css', 'text', 'xpath', 'id', 'data-testid', 'data-test-id', 'data-test', 'role', 'nth', 'visible',\n"
+    "const ENGINES = new Set(['css', 'text', 'xpath', 'id', 'data-testid', 'data-test-id', 'data-test', 'role', 'nth', 'visible', 'internal:handle',\n"
     "  'internal:text', 'internal:has-text', 'internal:has-not-text', 'internal:has', 'internal:has-not', 'internal:and',\n"
     "  'internal:or', 'internal:label', 'internal:attr', 'internal:role', 'internal:testid', 'internal:control']);\n"
     "function parsePart(p) {\n"
@@ -3175,6 +3380,11 @@ static const char np_src_19[] =
     "    if (engine === 'internal:and') { const other = new Set(prev.flatMap(r => query(JSON.parse(body), r))); roots = roots.filter(e => other.has(e)); continue; }\n"
     "    if (engine === 'internal:or') { roots = sortDoc([...roots, ...prev.flatMap(r => query(JSON.parse(body), r))]); continue; }\n"
     "    if (engine === 'internal:control') throw new Error('internal:control must be handled by the driver');\n"
+    "    if (engine === 'internal:handle') {\n"
+    "      const ref = handles.get(+body); const e = ref && ref.deref();\n"
+    "      if (!e || !e.isConnected) throw new Error('Element is not attached to the DOM');\n"
+    "      prev = roots; roots = [e]; continue;\n"
+    "    }\n"
     "    prev = roots;\n"
     "    roots = runEngine(part, roots, prev, cache);\n"
     "  }\n"
@@ -3200,8 +3410,12 @@ static const char np_src_19[] =
     "}\n"
     "const NEEDS_ENABLED = new Set(['click', 'dblclick', 'check', 'uncheck', 'tap', 'fill', 'selectOption', 'clear', 'setInputFiles', 'selectText', 'dragTo']);\n"
     "\n"
+    "// ElementHandle registry: id -> WeakRef(element), so handles can reuse every locator action\n"
+    "const handles = new Map(); let handleSeq = 0;\n"
     "const api = {\n"
     "  query, describe,\n"
+    "  register(el) { const id = ++handleSeq; handles.set(id, new WeakRef(el)); return id; },\n"
+    "  unregister(id) { handles.delete(id); },\n"
     "  one(sel, strict) {\n"
     "    const els = query(sel);\n"
     "    if (strict && els.length > 1) throw new Error(`strict mode violation: \"${sel}\" resolved to ${els.length} elements:\\n` + els.slice(0, 10).map((e, i) => `    ${i + 1}) ${describe(e)}`).join('\\n'));\n"
@@ -3527,7 +3741,7 @@ static const char np_src_19[] =
     "}\n"
     "\n";
 
-static const char np_src_20[] =
+static const char np_src_21[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3560,7 +3774,116 @@ static const char np_src_20[] =
     "}\n"
     "\n";
 
-static const char np_src_21[] =
+static const char np_src_22[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** A reference to a JavaScript value in the page (Playwright JSHandle). */\n"
+    "class JSHandle\n"
+    "{\n"
+    "    protected bool $disposed = false;\n"
+    "\n"
+    "    /** @param array $remote CDP RemoteObject */\n"
+    "    public function __construct(protected Frame $frame, protected array $remote)\n"
+    "    {\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function objectId(): string\n"
+    "    {\n"
+    "        return (string)($this->remote['objectId'] \077\077 '');\n"
+    "    }\n"
+    "\n"
+    "    /** @internal Runtime.callFunctionOn argument for this value */\n"
+    "    public function asCallArgument(): array\n"
+    "    {\n"
+    "        if ($this->objectId() !== '') {\n"
+    "            return ['objectId' => $this->objectId()];\n"
+    "        }\n"
+    "        if (isset($this->remote['unserializableValue'])) {\n"
+    "            return ['unserializableValue' => $this->remote['unserializableValue']];\n"
+    "        }\n"
+    "        return ['value' => $this->remote['value'] \077\077 null];\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function frame(): Frame\n"
+    "    {\n"
+    "        return $this->frame;\n"
+    "    }\n"
+    "\n"
+    "    /** Run $js with this value as its first argument. */\n"
+    "    public function evaluate(string $js, mixed $arg = null): mixed\n"
+    "    {\n"
+    "        return $this->frame->page()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, false, $this->frame);\n"
+    "    }\n"
+    "\n"
+    "    public function evaluateHandle(string $js, mixed $arg = null): JSHandle\n"
+    "    {\n"
+    "        return $this->frame->page()->callUserFunction($js, $arg, [$this], $this->objectId(), 0, true, $this->frame);\n"
+    "    }\n"
+    "\n"
+    "    public function getProperty(string $name): JSHandle\n"
+    "    {\n"
+    "        if ($this->objectId() === '') {\n"
+    "            return new JSHandle($this->frame, ['type' => 'undefined']);\n"
+    "        }\n"
+    "        return $this->frame->page()->callUserFunction('(o, n) => o[n]', $name, [$this], $this->objectId(), 0, true, $this->frame);\n"
+    "    }\n"
+    "\n"
+    "    /** @return array<string, JSHandle> own enumerable properties */\n"
+    "    public function getProperties(): array\n"
+    "    {\n"
+    "        if ($this->objectId() === '') {\n"
+    "            return [];\n"
+    "        }\n"
+    "        $page = $this->frame->page();\n"
+    "        $r = $page->send('Runtime.getProperties', ['objectId' => $this->objectId(), 'ownProperties' => true]);\n"
+    "        $out = [];\n"
+    "        foreach ((array)($r['result'] \077\077 []) as $p) {\n"
+    "            if (empty($p['enumerable']) || !isset($p['value'])) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $out[(string)$p['name']] = $page->wrapHandle((array)$p['value'], $this->frame);\n"
+    "        }\n"
+    "        return $out;\n"
+    "    }\n"
+    "\n"
+    "    /** JSON-serializable copy of the value. */\n"
+    "    public function jsonValue(): mixed\n"
+    "    {\n"
+    "        if ($this->objectId() === '') {\n"
+    "            return Util::remoteValue($this->remote);\n"
+    "        }\n"
+    "        return $this->frame->page()->callUserFunction('(o) => o', null, [$this], $this->objectId(), 0, false, $this->frame);\n"
+    "    }\n"
+    "\n"
+    "    public function asElement(): \077ElementHandle\n"
+    "    {\n"
+    "        return null;\n"
+    "    }\n"
+    "\n"
+    "    public function dispose(): void\n"
+    "    {\n"
+    "        if ($this->disposed || $this->objectId() === '') {\n"
+    "            return;\n"
+    "        }\n"
+    "        $this->disposed = true;\n"
+    "        $this->frame->page()->releaseObject($this->objectId());\n"
+    "    }\n"
+    "\n"
+    "    public function __toString(): string\n"
+    "    {\n"
+    "        $type = (string)($this->remote['subtype'] \077\077 $this->remote['type'] \077\077 'object');\n"
+    "        if ($this->objectId() === '') {\n"
+    "            return 'JSHandle@' . Expect::show(Util::remoteValue($this->remote));\n"
+    "        }\n"
+    "        return 'JSHandle@' . $type;\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_23[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3785,7 +4108,7 @@ static const char np_src_21[] =
     "}\n"
     "\n";
 
-static const char np_src_22[] =
+static const char np_src_24[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4538,10 +4861,76 @@ static const char np_src_22[] =
     "            }\n"
     "            $main = $f->adoptToMain((string)$obj['objectId']);\n"
     "            $fn = Util::isFunction($js) \077 $js : '(el) => (' . $js . ')';\n"
-    "            $v = $f->page()->callFunction($fn, [['objectId' => $main], ['value' => $arg]], $main);\n"
+    "            $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);\n"
+    "            $v = $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, false, $f);\n"
     "            $f->page()->releaseObject($main);\n"
     "            return ['ok' => $v];\n"
     "        });\n"
+    "    }\n"
+    "\n"
+    "    /** Like evaluate(), but returns a handle to the result. */\n"
+    "    public function evaluateHandle(string $js, mixed $arg = null, array $options = []): JSHandle\n"
+    "    {\n"
+    "        return $this->retrying('locator.evaluateHandle', $options, static function (Frame $f, string $sel) use ($js, $arg): array {\n"
+    "            $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);\n"
+    "            if (!isset($obj['objectId'])) {\n"
+    "                return ['retry' => 'waiting for ' . $sel];\n"
+    "            }\n"
+    "            $main = $f->adoptToMain((string)$obj['objectId']);\n"
+    "            $fn = Util::isFunction($js) \077 $js : '(el) => (' . $js . ')';\n"
+    "            $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);\n"
+    "            return ['ok' => $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, true, $f)];\n"
+    "        });\n"
+    "    }\n"
+    "\n"
+    "    /** Wait for the (single, strict) element and return a handle to it. options: timeout */\n"
+    "    public function elementHandle(array $options = []): ElementHandle\n"
+    "    {\n"
+    "        return $this->retrying('locator.elementHandle', $options, static function (Frame $f, string $sel): array {\n"
+    "            $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);\n"
+    "            if (!isset($obj['objectId'])) {\n"
+    "                return ['retry' => 'waiting for ' . $sel];\n"
+    "            }\n"
+    "            $main = $f->adoptToMain((string)$obj['objectId']);\n"
+    "            return ['ok' => new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main])];\n"
+    "        });\n"
+    "    }\n"
+    "\n"
+    "    /** @internal no waiting: the element, or null */\n"
+    "    public function elementHandleNow(): \077ElementHandle\n"
+    "    {\n"
+    "        $r = $this->resolve();\n"
+    "        if ($r === null) {\n"
+    "            return null;\n"
+    "        }\n"
+    "        [$f, $sel] = $r;\n"
+    "        $obj = $f->utilCall('__pwlite.one(' . self::js($sel) . ', true)', false);\n"
+    "        if (!isset($obj['objectId'])) {\n"
+    "            return null;\n"
+    "        }\n"
+    "        return new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$obj['objectId'])]);\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<ElementHandle> all matching elements (no waiting) */\n"
+    "    public function elementHandles(): array\n"
+    "    {\n"
+    "        $r = $this->resolve();\n"
+    "        if ($r === null) {\n"
+    "            return [];\n"
+    "        }\n"
+    "        [$f, $sel] = $r;\n"
+    "        $page = $f->page();\n"
+    "        $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);\n"
+    "        $props = (array)($page->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] \077\077 []);\n"
+    "        $out = [];\n"
+    "        foreach ($props as $p) {\n"
+    "            if (is_numeric($p['name'] \077\077 '') && isset($p['value']['objectId'])) {\n"
+    "                $out[(int)$p['name']] = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$p['value']['objectId'])]);\n"
+    "            }\n"
+    "        }\n"
+    "        $page->releaseObject((string)$arr['objectId']);\n"
+    "        ksort($out);\n"
+    "        return array_values($out);\n"
     "    }\n"
     "\n"
     "    /** Run $js with the array of all matching elements. */\n"
@@ -4575,7 +4964,7 @@ static const char np_src_22[] =
     "}\n"
     "\n";
 
-static const char np_src_23[] =
+static const char np_src_25[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4801,7 +5190,7 @@ static const char np_src_23[] =
     "}\n"
     "\n";
 
-static const char np_src_24[] =
+static const char np_src_26[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4910,7 +5299,7 @@ static const char np_src_24[] =
     "}\n"
     "\n";
 
-static const char np_src_25[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5014,6 +5403,72 @@ static const char np_src_25[] =
     "            throw new Exception('evaluate: ' . (string)($d['exception']['description'] \077\077 $d['text'] \077\077 'error'));\n"
     "        }\n"
     "        return Util::remoteValue((array)$r['result']);\n"
+    "    }\n"
+    "\n"
+    "    private static function packArg(mixed $v, array &$handles): mixed\n"
+    "    {\n"
+    "        if ($v instanceof JSHandle) {\n"
+    "            $handles[] = $v;\n"
+    "            return ['__pwlite_h' => count($handles) - 1];\n"
+    "        }\n"
+    "        if (is_array($v)) {\n"
+    "            $o = [];\n"
+    "            foreach ($v as $k => $x) {\n"
+    "                $o[$k] = self::packArg($x, $handles);\n"
+    "            }\n"
+    "            return $o;\n"
+    "        }\n"
+    "        return $v;\n"
+    "    }\n"
+    "\n"
+    "    /**\n"
+    "     * @internal Call a user-supplied JS function. $lead handles are passed first (e.g. the element for\n"
+    "     * locator.evaluate), then $arg, which may contain JSHandles anywhere inside arrays.\n"
+    "     * Returns a plain value, or a JSHandle when $returnHandle.\n"
+    "     * @param list<JSHandle> $lead\n"
+    "     */\n"
+    "    public function callUserFunction(string $js, mixed $arg, array $lead, string $objectId, int $contextId, bool $returnHandle, Frame $frame): mixed\n"
+    "    {\n"
+    "        $handles = [];\n"
+    "        $packed = self::packArg($arg, $handles);\n"
+    "        $params = [];\n"
+    "        $args = [];\n"
+    "        foreach ($lead as $i => $h) {\n"
+    "            $params[] = 'l' . $i;\n"
+    "            $args[] = $h->asCallArgument();\n"
+    "        }\n"
+    "        $args[] = ['value' => $packed];\n"
+    "        foreach ($handles as $h) {\n"
+    "            $args[] = $h->asCallArgument();\n"
+    "        }\n"
+    "        $fn = Util::isFunction($js) \077 $js : '() => (' . $js . ')';\n"
+    "        $call = implode(', ', array_merge($params, ['rev(__a)']));\n"
+    "        $decl = 'async function (' . implode(', ', array_merge($params, ['__a', '...__h'])) . ') {'\n"
+    "            . ' const rev = v => { if (v && typeof v === \"object\") { if (Array.isArray(v)) return v.map(rev); const k = Object.keys(v);'\n"
+    "            . ' if (k.length === 1 && k[0] === \"__pwlite_h\") return __h[v.__pwlite_h]; const o = {}; for (const x of k) o[x] = rev(v[x]); return o; } return v; };'\n"
+    "            . ' const f = (' . $fn . '); const r = typeof f === \"function\" \077 await f(' . $call . ') : f;'\n"
+    "            . ' return ' . ($returnHandle \077 'r' : '(' . Util::SERIALIZER . ')(r)') . '; }';\n"
+    "        $p = ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];\n"
+    "        if ($objectId !== '') {\n"
+    "            $p['objectId'] = $objectId;\n"
+    "        } else {\n"
+    "            $p['executionContextId'] = $contextId;\n"
+    "        }\n"
+    "        $r = $this->send('Runtime.callFunctionOn', $p);\n"
+    "        if (isset($r['exceptionDetails'])) {\n"
+    "            $d = (array)$r['exceptionDetails'];\n"
+    "            throw new Exception('evaluate: ' . (string)($d['exception']['description'] \077\077 $d['text'] \077\077 'error'));\n"
+    "        }\n"
+    "        return $returnHandle \077 $this->wrapHandle((array)$r['result'], $frame) : Util::remoteValue((array)$r['result']);\n"
+    "    }\n"
+    "\n"
+    "    /** @internal CDP RemoteObject -> JSHandle / ElementHandle */\n"
+    "    public function wrapHandle(array $remote, Frame $frame): JSHandle\n"
+    "    {\n"
+    "        if (($remote['subtype'] \077\077 '') === 'node' && isset($remote['objectId'])) {\n"
+    "            return new ElementHandle($frame, $remote);\n"
+    "        }\n"
+    "        return new JSHandle($frame, $remote);\n"
     "    }\n"
     "\n"
     "    /** Seconds; options['timeout'] in ms (0 = no timeout). */\n"
@@ -6032,6 +6487,24 @@ static const char np_src_25[] =
     "        return $this->mainFrame()->waitForFunction($js, $arg, $options);\n"
     "    }\n"
     "\n"
+    "    /** Like evaluate(), but returns a handle to the result instead of a copy. */\n"
+    "    public function evaluateHandle(string $js, mixed $arg = null): JSHandle\n"
+    "    {\n"
+    "        return $this->mainFrame()->evaluateHandle($js, $arg);\n"
+    "    }\n"
+    "\n"
+    "    /** First element matching $selector (no waiting), or null. Playwright's page.$() */\n"
+    "    public function querySelector(string $selector): \077ElementHandle\n"
+    "    {\n"
+    "        return $this->mainFrame()->querySelector($selector);\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<ElementHandle> Playwright's page.$$() */\n"
+    "    public function querySelectorAll(string $selector): array\n"
+    "    {\n"
+    "        return $this->mainFrame()->querySelectorAll($selector);\n"
+    "    }\n"
+    "\n"
     "    public function addScriptTag(array $options): void\n"
     "    {\n"
     "        $this->mainFrame()->addScriptTag($options);\n"
@@ -6219,7 +6692,7 @@ static const char np_src_25[] =
     "        return $this->mainFrame()->isChecked($selector, $options);\n"
     "    }\n"
     "\n"
-    "    public function waitForSelector(string $selector, array $options = []): \077Locator\n"
+    "    public function waitForSelector(string $selector, array $options = []): \077ElementHandle\n"
     "    {\n"
     "        return $this->mainFrame()->waitForSelector($selector, $options);\n"
     "    }\n"
@@ -6389,7 +6862,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6462,7 +6935,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6500,7 +6973,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6643,7 +7116,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6771,7 +7244,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6884,7 +7357,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6908,7 +7381,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7124,7 +7597,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7229,7 +7702,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7238,7 +7711,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7259,7 +7732,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7446,7 +7919,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7647,7 +8120,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7702,34 +8175,36 @@ static const np_library_entry np_library[] = {
     {"ConsoleMessage", np_src_8, sizeof(np_src_8) - 1},
     {"Dialog", np_src_9, sizeof(np_src_9) - 1},
     {"Download", np_src_10, sizeof(np_src_10) - 1},
-    {"EventEmitter", np_src_11, sizeof(np_src_11) - 1},
-    {"Exception", np_src_12, sizeof(np_src_12) - 1},
-    {"Expect", np_src_13, sizeof(np_src_13) - 1},
-    {"ExpectError", np_src_14, sizeof(np_src_14) - 1},
-    {"FileChooser", np_src_15, sizeof(np_src_15) - 1},
-    {"Frame", np_src_16, sizeof(np_src_16) - 1},
-    {"FrameLocator", np_src_17, sizeof(np_src_17) - 1},
-    {"GenericAssertions", np_src_18, sizeof(np_src_18) - 1},
-    {"Injected", np_src_19, sizeof(np_src_19) - 1},
-    {"JSError", np_src_20, sizeof(np_src_20) - 1},
-    {"Keyboard", np_src_21, sizeof(np_src_21) - 1},
-    {"Locator", np_src_22, sizeof(np_src_22) - 1},
-    {"LocatorAssertions", np_src_23, sizeof(np_src_23) - 1},
-    {"Mouse", np_src_24, sizeof(np_src_24) - 1},
-    {"Page", np_src_25, sizeof(np_src_25) - 1},
-    {"PageAssertions", np_src_26, sizeof(np_src_26) - 1},
-    {"Playwright", np_src_27, sizeof(np_src_27) - 1},
-    {"Request", np_src_28, sizeof(np_src_28) - 1},
-    {"Response", np_src_29, sizeof(np_src_29) - 1},
-    {"Route", np_src_30, sizeof(np_src_30) - 1},
-    {"RouteHandler", np_src_31, sizeof(np_src_31) - 1},
-    {"Screenshots", np_src_32, sizeof(np_src_32) - 1},
-    {"SwooleTransport", np_src_33, sizeof(np_src_33) - 1},
-    {"TimeoutError", np_src_34, sizeof(np_src_34) - 1},
-    {"Touchscreen", np_src_35, sizeof(np_src_35) - 1},
-    {"Transport", np_src_36, sizeof(np_src_36) - 1},
-    {"Util", np_src_37, sizeof(np_src_37) - 1},
-    {"Waiter", np_src_38, sizeof(np_src_38) - 1}
+    {"ElementHandle", np_src_11, sizeof(np_src_11) - 1},
+    {"EventEmitter", np_src_12, sizeof(np_src_12) - 1},
+    {"Exception", np_src_13, sizeof(np_src_13) - 1},
+    {"Expect", np_src_14, sizeof(np_src_14) - 1},
+    {"ExpectError", np_src_15, sizeof(np_src_15) - 1},
+    {"FileChooser", np_src_16, sizeof(np_src_16) - 1},
+    {"Frame", np_src_17, sizeof(np_src_17) - 1},
+    {"FrameLocator", np_src_18, sizeof(np_src_18) - 1},
+    {"GenericAssertions", np_src_19, sizeof(np_src_19) - 1},
+    {"Injected", np_src_20, sizeof(np_src_20) - 1},
+    {"JSError", np_src_21, sizeof(np_src_21) - 1},
+    {"JSHandle", np_src_22, sizeof(np_src_22) - 1},
+    {"Keyboard", np_src_23, sizeof(np_src_23) - 1},
+    {"Locator", np_src_24, sizeof(np_src_24) - 1},
+    {"LocatorAssertions", np_src_25, sizeof(np_src_25) - 1},
+    {"Mouse", np_src_26, sizeof(np_src_26) - 1},
+    {"Page", np_src_27, sizeof(np_src_27) - 1},
+    {"PageAssertions", np_src_28, sizeof(np_src_28) - 1},
+    {"Playwright", np_src_29, sizeof(np_src_29) - 1},
+    {"Request", np_src_30, sizeof(np_src_30) - 1},
+    {"Response", np_src_31, sizeof(np_src_31) - 1},
+    {"Route", np_src_32, sizeof(np_src_32) - 1},
+    {"RouteHandler", np_src_33, sizeof(np_src_33) - 1},
+    {"Screenshots", np_src_34, sizeof(np_src_34) - 1},
+    {"SwooleTransport", np_src_35, sizeof(np_src_35) - 1},
+    {"TimeoutError", np_src_36, sizeof(np_src_36) - 1},
+    {"Touchscreen", np_src_37, sizeof(np_src_37) - 1},
+    {"Transport", np_src_38, sizeof(np_src_38) - 1},
+    {"Util", np_src_39, sizeof(np_src_39) - 1},
+    {"Waiter", np_src_40, sizeof(np_src_40) - 1}
 };
 
 #endif
