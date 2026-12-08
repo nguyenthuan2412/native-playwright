@@ -10,7 +10,7 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
 - **Không Node.js**: không có process driver, chỉ còn PHP và Chromium.
 - **Nhẹ**: driver chiếm khoảng 19 MB, so với ~145 MB của Playwright Node. Tổng RAM ít hơn khoảng 34%.
 - **Hỗ trợ Swoole**: tự nhận biết coroutine, cho phép nhiều page chạy song song trên một worker mà không chặn event loop.
-- **Yêu cầu**: PHP 8.1 – 8.5, NTS hoặc ZTS, Linux hoặc macOS. Không cần thư viện nào khác.
+- **Yêu cầu**: PHP 8.1 – 8.6, NTS hoặc ZTS, Linux hoặc macOS. Không cần thư viện nào khác.
 
 ---
 
@@ -53,7 +53,7 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
 
 | Thành phần | Phiên bản |
 |---|---|
-| PHP | 8.1, 8.2, 8.3, 8.4 hoặc 8.5; NTS hoặc ZTS |
+| PHP | 8.1 – 8.6; NTS hoặc ZTS |
 | Chromium | `chrome-headless-shell` (khuyến nghị) hoặc Chromium / Google Chrome |
 | Swoole | 6.x (không bắt buộc, chỉ cần khi dùng coroutine) |
 | Công cụ build | Compiler C và `phpize` (Debian/Ubuntu: `build-essential` và gói `-dev` của PHP) |
@@ -853,19 +853,19 @@ Mọi lời gọi đều đồng bộ, không có `await`. Trong Swoole, việc 
 
 ## 7. Hiệu năng
 
-Đo bằng `bench/` trong Docker (linux/arm64, Chromium 156, `chrome-headless-shell`) trên bản v0.1.0, khi phần PHP còn được biên dịch trước; từ v0.2.0 phần PHP chạy thông dịch. Hai bên dùng cùng một binary Chromium.
+Đo trên Linux x86_64 (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) bằng các script trong `bench/`. Cả ba dùng chung một binary Chromium; latency đo 3 vòng, mỗi vòng 1000 lệnh.
 
-| Chỉ số | Native Playwright | Playwright (Node) |
+| Chỉ số | Native Playwright 0.2.0 | Playwright (Node) |
 |---|---|---|
 | Process driver | không có | 1 process Node |
-| PSS của driver | **~19 MB** (toàn bộ process PHP) | ~145 MB |
-| PSS của Chromium, 5 page / 5 context | ~261 MB | ~280 MB |
-| **Tổng RAM** | **~280 MB** | ~425 MB |
-| `evaluate('1+1')` mỗi lệnh | **~0.6 ms** | ~1.6–2.2 ms |
-| `goto` (trang nhỏ) | 11–17 ms | 12–20 ms |
-| Gửi request 1 MB | ~18–23 ms | ~31–52 ms |
+| PSS của driver | **~21 MB** (toàn bộ process PHP) | ~116 MB |
+| PSS của Chromium, 5 page / 5 context | ~230 MB | ~255 MB |
+| **Tổng RAM** | **~251 MB** | ~371 MB |
+| `evaluate('1+1')` mỗi lệnh | **0.26–0.34 ms** | 0.72–0.82 ms |
+| `goto` (trang nhỏ) | 8.3–9.3 ms | 11.5–16.6 ms |
+| Gửi request 1 MB | ~22 ms | 35–52 ms |
 
-Số đo trong Docker trên macOS có dao động; nên đọc theo tương quan. Thời gian render và chạy JS vẫn do Chromium quyết định.
+Bản 0.1.0 (phần PHP được TypePHP biên dịch trước) đo ra kết quả tương đương trong sai số, nên việc nhúng PHP chạy thông dịch không làm chậm đi đáng kể: phần JSON và I/O vốn đã chạy trong C. Thời gian render và chạy JavaScript vẫn do Chromium quyết định.
 
 **Vì sao nhẹ hơn:**
 
@@ -905,7 +905,7 @@ Số đo trong Docker trên macOS có dao động; nên đọc theo tương quan
 
 - **Auto-attach** với `waitForDebuggerOnStart`: emulation, init script, route và binding được áp dụng trước khi trang chạy dòng JS đầu tiên.
 - Chỉ những class bạn dùng mới được compile (mỗi request một lần với PHP-FPM, mỗi process một lần với CLI và Swoole).
-- Phần C chỉ dùng Zend API chuẩn, nên một bộ source build được trên PHP 8.1 – 8.5, cả NTS lẫn ZTS.
+- Phần C chỉ dùng Zend API chuẩn, nên một bộ source build được trên PHP 8.1 – 8.6, cả NTS lẫn ZTS.
 
 ---
 
@@ -948,7 +948,7 @@ Lưu ý: mặc định Native Playwright **tắt site isolation** để tiết k
 ```bash
 make library           # nhúng src/NativePlaywright/*.php vào ext/library.h
 make test TAG=8.1-zts  # build ext/ bằng phpize rồi chạy e2e trong image Docker php chính thức
-make matrix            # như trên cho PHP 8.1 – 8.5, cả NTS lẫn ZTS
+make matrix            # như trên cho PHP 8.1 – 8.6, cả NTS lẫn ZTS
 make package           # sinh lại ext/package.xml (PECL)
 make shell TAG=8.4-cli # vào shell trong image test
 ```

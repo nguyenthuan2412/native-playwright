@@ -3,7 +3,7 @@
  *
  * Two halves, like Swoole's "library":
  *   - native code (pipe.c): spawn Chromium, CDP pipe I/O, frame splitting
- *   - the Playwright API written in PHP (src/NativePlaywright/*.php), embedded in
+ *   - the Playwright API written in PHP (the src/NativePlaywright directory), embedded in
  *     this .so (library.h) and compiled lazily by an autoloader on first use.
  *
  * ini:

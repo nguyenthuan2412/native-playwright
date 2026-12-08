@@ -16,6 +16,7 @@
 #include "php_native_playwright.h"
 
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
@@ -53,7 +54,7 @@ typedef struct {
 
 static inline np_pipe *np_pipe_from(zend_object *o)
 {
-    return (np_pipe *) ((char *) o - XtOffsetOf(np_pipe, std));
+    return (np_pipe *) ((char *) o - offsetof(np_pipe, std));
 }
 #define Z_NP_PIPE_P(zv) np_pipe_from(Z_OBJ_P(zv))
 
@@ -147,7 +148,7 @@ static void np_set_nonblock(int fd)
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 }
 
-/* {{{ static Pipe::spawn(string $executable, array $args = [], string $userDataDir = ''): Pipe */
+/* {{{ static Pipe::spawn(string $executable, array $args = [], string $userDataDir = ''): static */
 PHP_METHOD(NativePlaywright_Native_Pipe, spawn)
 {
     zend_string *exe, *udd = NULL;
@@ -408,7 +409,7 @@ PHP_METHOD(NativePlaywright_Native_Pipe, close)
 }
 /* }}} */
 
-ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(arginfo_np_pipe_spawn, 0, 1, NativePlaywright\\Native\\Pipe, 0)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_np_pipe_spawn, 0, 1, IS_STATIC, 0)
     ZEND_ARG_TYPE_INFO(0, executable, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, args, IS_ARRAY, 0, "[]")
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, userDataDir, IS_STRING, 0, "\"\"")
@@ -452,7 +453,7 @@ void np_pipe_minit(void)
     np_pipe_ce->create_object = np_pipe_create;
 
     memcpy(&np_pipe_handlers, zend_get_std_object_handlers(), sizeof(zend_object_handlers));
-    np_pipe_handlers.offset = XtOffsetOf(np_pipe, std);
+    np_pipe_handlers.offset = offsetof(np_pipe, std);
     np_pipe_handlers.free_obj = np_pipe_free;
     np_pipe_handlers.clone_obj = NULL;
 }

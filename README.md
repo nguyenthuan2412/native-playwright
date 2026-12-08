@@ -10,7 +10,7 @@ Native Playwright is a native PHP extension. The browser process and the pipe ar
 - **No Node.js**: no driver process, just PHP and Chromium.
 - **Lightweight**: the driver uses about 19 MB, compared with about 145 MB for Playwright on Node. Total RAM is about 34% lower.
 - **Swoole support**: coroutines are detected automatically, so many pages can run concurrently on one worker without blocking the event loop.
-- **Requirements**: PHP 8.1 – 8.5, NTS or ZTS, Linux or macOS. No other libraries.
+- **Requirements**: PHP 8.1 – 8.6, NTS or ZTS, Linux or macOS. No other libraries.
 
 ---
 
@@ -53,7 +53,7 @@ Native Playwright is a native PHP extension. The browser process and the pipe ar
 
 | Component | Version |
 |---|---|
-| PHP | 8.1, 8.2, 8.3, 8.4 or 8.5; NTS or ZTS |
+| PHP | 8.1 – 8.6; NTS or ZTS |
 | Chromium | `chrome-headless-shell` (recommended), Chromium or Google Chrome |
 | Swoole | 6.x (optional, only needed for coroutines) |
 | Build tools | C compiler and `phpize` (Debian/Ubuntu: `build-essential` and your PHP's `-dev` package) |
@@ -853,19 +853,19 @@ Every call is synchronous; there is no `await`. Under Swoole, waiting only suspe
 
 ## 7. Performance
 
-Measured with `bench/` in Docker (linux/arm64, Chromium 156, `chrome-headless-shell`) on v0.1.0, when the PHP part was compiled ahead of time; since v0.2.0 the PHP part is interpreted. Both sides use the same Chromium binary.
+Measured on x86_64 Linux (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) with the scripts in `bench/`. All three use the same Chromium binary; latency is 3 rounds of 1000 calls.
 
-| Metric | Native Playwright | Playwright (Node) |
+| Metric | Native Playwright 0.2.0 | Playwright (Node) |
 |---|---|---|
 | Driver process | none | 1 Node process |
-| Driver PSS | **~19 MB** (whole PHP process) | ~145 MB |
-| Chromium PSS, 5 pages / 5 contexts | ~261 MB | ~280 MB |
-| **Total RAM** | **~280 MB** | ~425 MB |
-| `evaluate('1+1')` per call | **~0.6 ms** | ~1.6–2.2 ms |
-| `goto` (small page) | 11–17 ms | 12–20 ms |
-| 1 MB request payload | ~18–23 ms | ~31–52 ms |
+| Driver PSS | **~21 MB** (whole PHP process) | ~116 MB |
+| Chromium PSS, 5 pages / 5 contexts | ~230 MB | ~255 MB |
+| **Total RAM** | **~251 MB** | ~371 MB |
+| `evaluate('1+1')` per call | **0.26–0.34 ms** | 0.72–0.82 ms |
+| `goto` (small page) | 8.3–9.3 ms | 11.5–16.6 ms |
+| 1 MB request payload | ~22 ms | 35–52 ms |
 
-Measurements inside Docker on macOS are noisy; read them as relative. Rendering and JavaScript execution time are still determined by Chromium.
+Version 0.1.0 (PHP part compiled ahead of time with TypePHP) measured the same within noise, so embedding interpreted PHP costs nothing measurable: the JSON and I/O work already happens in C. Rendering and JavaScript execution time are still determined by Chromium.
 
 **Why it is lighter:**
 
@@ -905,7 +905,7 @@ Measurements inside Docker on macOS are noisy; read them as relative. Rendering 
 
 - **Auto-attach** with `waitForDebuggerOnStart`: emulation, init scripts, routes and bindings are applied before the page runs its first line of JavaScript.
 - Only the classes you use are compiled (once per request under PHP-FPM, once per process under CLI and Swoole).
-- The C part uses the standard Zend API only, which is why one source tree builds on PHP 8.1 – 8.5, NTS and ZTS.
+- The C part uses the standard Zend API only, which is why one source tree builds on PHP 8.1 – 8.6, NTS and ZTS.
 
 ---
 
@@ -948,7 +948,7 @@ Note: Native Playwright **disables site isolation by default** to save RAM. If y
 ```bash
 make library           # embed src/NativePlaywright/*.php into ext/library.h
 make test TAG=8.1-zts  # build ext/ with phpize and run the e2e suite in an official php Docker image
-make matrix            # the same on PHP 8.1 – 8.5, NTS and ZTS
+make matrix            # the same on PHP 8.1 – 8.6, NTS and ZTS
 make package           # regenerate ext/package.xml (PECL)
 make shell TAG=8.4-cli # shell inside a test image
 ```
