@@ -10,6 +10,8 @@ final class Request
     public float $endTime = -1.0;
     /** set when the request finished, failed, or got a response */
     public bool $finished = false;
+    /** @internal CDP session the request was seen on */
+    public string $session = '';
 
     public function __construct(
         private ?Page $page,
@@ -71,7 +73,7 @@ final class Request
     {
         if ($this->postData === null && $this->page !== null && $this->method !== 'GET') {
             try {
-                $this->postData = (string)($this->page->send('Network.getRequestPostData', ['requestId' => $this->id])['postData'] ?? '');
+                $this->postData = (string)($this->page->sendOn($this->session, 'Network.getRequestPostData', ['requestId' => $this->id])['postData'] ?? '');
             } catch (Exception $e) {
             }
         }

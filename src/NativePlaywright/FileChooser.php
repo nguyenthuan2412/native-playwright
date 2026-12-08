@@ -3,7 +3,7 @@ namespace NativePlaywright;
 
 final class FileChooser
 {
-    public function __construct(private Page $page, private int $backendNodeId, private bool $multiple)
+    public function __construct(private Page $page, private int $backendNodeId, private bool $multiple, private ?Frame $frame = null)
     {
     }
 
@@ -20,6 +20,7 @@ final class FileChooser
     /** @param string|array $files path(s) or ['name'=>, 'mimeType'=>, 'buffer'=>] payload(s) */
     public function setFiles(string|array $files): void
     {
-        $this->page->send('DOM.setFileInputFiles', ['files' => Locator::materializeFiles($files), 'backendNodeId' => $this->backendNodeId]);
+        $params = ['files' => Locator::materializeFiles($files), 'backendNodeId' => $this->backendNodeId];
+        $this->frame !== null ? $this->frame->send('DOM.setFileInputFiles', $params) : $this->page->send('DOM.setFileInputFiles', $params);
     }
 }

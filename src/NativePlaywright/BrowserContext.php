@@ -456,7 +456,7 @@ final class BrowserContext
     {
         $this->geolocation = $geo;
         foreach ($this->pages as $p) {
-            $p->send('Emulation.setGeolocationOverride', $geo === null ? [] : ['latitude' => (float)$geo['latitude'], 'longitude' => (float)$geo['longitude'], 'accuracy' => (float)($geo['accuracy'] ?? 0)]);
+            $p->sendAll('Emulation.setGeolocationOverride', $geo === null ? [] : ['latitude' => (float)$geo['latitude'], 'longitude' => (float)$geo['longitude'], 'accuracy' => (float)($geo['accuracy'] ?? 0)]);
         }
     }
 
@@ -482,7 +482,7 @@ final class BrowserContext
     {
         $this->offline = $offline;
         foreach ($this->pages as $p) {
-            $p->send('Network.emulateNetworkConditions', ['offline' => $offline, 'latency' => 0, 'downloadThroughput' => -1, 'uploadThroughput' => -1]);
+            $p->sendAll('Network.emulateNetworkConditions', ['offline' => $offline, 'latency' => 0, 'downloadThroughput' => -1, 'uploadThroughput' => -1]);
         }
     }
 
@@ -518,7 +518,7 @@ final class BrowserContext
         $src = self::scriptSource($script, $arg);
         $this->initScripts[] = $src;
         foreach ($this->pages as $p) {
-            $p->send('Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);
+            $p->sendAll('Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);
         }
     }
 

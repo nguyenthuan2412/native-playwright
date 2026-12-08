@@ -238,8 +238,8 @@ final class Locator
                 return null;
             }
             $page = $frame->page();
-            $node = (array)($page->send('DOM.describeNode', ['objectId' => $obj['objectId']])['node'] ?? []);
-            $page->releaseObject((string)$obj['objectId']);
+            $node = (array)($frame->send('DOM.describeNode', ['objectId' => $obj['objectId']])['node'] ?? []);
+            $frame->releaseObject((string)$obj['objectId']);
             $fid = (string)($node['frameId'] ?? '');
             if ($fid === '') {
                 throw new Exception("Selector \"$p\" does not resolve to an <iframe>");
@@ -540,13 +540,13 @@ final class Locator
                 return ['retry' => 'waiting for ' . $sel];
             }
             $page = $f->page();
-            $ok = $f->page()->callOn((string)$obj['objectId'], 'function(){return this.nodeName==="INPUT"&&this.type==="file"}');
+            $ok = $f->callOnObject((string)$obj['objectId'], 'function(){return this.nodeName==="INPUT"&&this.type==="file"}');
             if ($ok !== true) {
-                $page->releaseObject((string)$obj['objectId']);
+                $f->releaseObject((string)$obj['objectId']);
                 throw new Exception('Node is not an HTMLInputElement[type=file]');
             }
-            $page->send('DOM.setFileInputFiles', ['files' => $paths, 'objectId' => $obj['objectId']]);
-            $page->releaseObject((string)$obj['objectId']);
+            $f->send('DOM.setFileInputFiles', ['files' => $paths, 'objectId' => $obj['objectId']]);
+            $f->releaseObject((string)$obj['objectId']);
             return ['ok' => null];
         }, true);
     }
@@ -770,8 +770,8 @@ final class Locator
             $main = $f->adoptToMain((string)$obj['objectId']);
             $fn = Util::isFunction($js) ? $js : '(el) => (' . $js . ')';
             $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);
-            $v = $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, false, $f);
-            $f->page()->releaseObject($main);
+            $v = $f->callUserFunction($fn, $arg, [$el], $main, 0, false, $f);
+            $f->releaseObject($main);
             return ['ok' => $v];
         });
     }
@@ -787,7 +787,7 @@ final class Locator
             $main = $f->adoptToMain((string)$obj['objectId']);
             $fn = Util::isFunction($js) ? $js : '(el) => (' . $js . ')';
             $el = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $main]);
-            return ['ok' => $f->page()->callUserFunction($fn, $arg, [$el], $main, 0, true, $f)];
+            return ['ok' => $f->callUserFunction($fn, $arg, [$el], $main, 0, true, $f)];
         });
     }
 
@@ -829,14 +829,14 @@ final class Locator
         [$f, $sel] = $r;
         $page = $f->page();
         $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);
-        $props = (array)($page->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
+        $props = (array)($f->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
         $out = [];
         foreach ($props as $p) {
             if (is_numeric($p['name'] ?? '') && isset($p['value']['objectId'])) {
                 $out[(int)$p['name']] = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$p['value']['objectId'])]);
             }
         }
-        $page->releaseObject((string)$arr['objectId']);
+        $f->releaseObject((string)$arr['objectId']);
         ksort($out);
         return array_values($out);
     }
@@ -851,7 +851,7 @@ final class Locator
         [$f, $sel] = $r;
         $page = $f->page();
         $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);
-        $props = (array)($page->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
+        $props = (array)($f->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
         $args = [['value' => $arg]];
         $ids = [];
         foreach ($props as $p) {
@@ -861,11 +861,11 @@ final class Locator
                 $ids[] = $id;
             }
         }
-        $page->releaseObject((string)$arr['objectId']);
+        $f->releaseObject((string)$arr['objectId']);
         $fn = 'function(arg, ...els) { return (' . $js . ')(els, arg); }';
-        $v = $page->callFunction($fn, $args, '', $f->mainContextId());
+        $v = $f->callFunction($fn, $args, '', $f->mainContextId());
         foreach ($ids as $id) {
-            $page->releaseObject($id);
+            $f->releaseObject($id);
         }
         return $v;
     }

@@ -22,8 +22,8 @@ final class ElementHandle extends JSHandle
         $ctx = $this->frame->ensureUtilContext();
         if ($this->registeredId === 0 || $this->registeredContext !== $ctx) {
             $util = $this->frame->adoptToUtil($this->objectId());
-            $this->registeredId = (int)$this->frame->page()->callFunction('function () { return __pwlite.register(this); }', [], $util);
-            $this->frame->page()->releaseObject($util);
+            $this->registeredId = (int)$this->frame->callFunction('function () { return __pwlite.register(this); }', [], $util);
+            $this->frame->releaseObject($util);
             $this->registeredContext = $ctx;
         }
         return new Locator($this->frame, 'internal:handle=' . $this->registeredId);
@@ -108,7 +108,7 @@ final class ElementHandle extends JSHandle
     /** For <iframe>/<frame> elements: the frame inside, otherwise null. */
     public function contentFrame(): ?Frame
     {
-        $node = (array)($this->frame->page()->send('DOM.describeNode', ['objectId' => $this->objectId()])['node'] ?? []);
+        $node = (array)($this->frame->send('DOM.describeNode', ['objectId' => $this->objectId()])['node'] ?? []);
         $fid = (string)($node['frameId'] ?? '');
         return $fid === '' ? null : $this->frame->page()->frameById($fid);
     }

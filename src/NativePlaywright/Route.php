@@ -8,7 +8,7 @@ final class Route
     public array $fallbackOverrides = [];
     public bool $fellBack = false;
 
-    public function __construct(private Page $page, private string $interceptId, private Request $request)
+    public function __construct(private Page $page, private string $interceptId, private Request $request, private string $session = '')
     {
     }
 
@@ -42,7 +42,7 @@ final class Route
             'connectionreset' => 'ConnectionReset', 'internetdisconnected' => 'InternetDisconnected',
             'namenotresolved' => 'NameNotResolved', 'timedout' => 'TimedOut', 'failed' => 'Failed',
         ];
-        $this->page->send('Fetch.failRequest', ['requestId' => $this->interceptId, 'errorReason' => $map[strtolower($errorCode)] ?? 'Failed']);
+        $this->page->sendOn($this->session, 'Fetch.failRequest', ['requestId' => $this->interceptId, 'errorReason' => $map[strtolower($errorCode)] ?? 'Failed']);
     }
 
     /** overrides: url, method, headers (assoc), postData */
@@ -63,7 +63,7 @@ final class Route
         if (isset($overrides['postData'])) {
             $p['postData'] = base64_encode((string)$overrides['postData']);
         }
-        $this->page->send('Fetch.continueRequest', $p);
+        $this->page->sendOn($this->session, 'Fetch.continueRequest', $p);
     }
 
     /** Let the next matching route handler (or the network) take it. */
@@ -135,7 +135,7 @@ final class Route
             $headers['content-length'] = (string)strlen($body);
         }
         $status = (int)($options['status'] ?? 200);
-        $this->page->send('Fetch.fulfillRequest', [
+        $this->page->sendOn($this->session, 'Fetch.fulfillRequest', [
             'requestId' => $this->interceptId,
             'responseCode' => $status,
             'responseHeaders' => Util::headersArray($headers),

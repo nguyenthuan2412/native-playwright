@@ -119,7 +119,7 @@ final class Response
             return '';
         }
         $this->finished();
-        $r = $this->page->send('Network.getResponseBody', ['requestId' => $this->request->id]);
+        $r = $this->page->sendOn($this->request->session, 'Network.getResponseBody', ['requestId' => $this->request->id]);
         $b = (string)($r['body'] ?? '');
         $this->body = !empty($r['base64Encoded']) ? (string)base64_decode($b) : $b;
         return $this->body;

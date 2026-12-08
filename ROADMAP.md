@@ -39,8 +39,8 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 - [x] Web workers: `Worker` (`evaluate`, `evaluateHandle`, `url`), page `worker` event, `workers()`
 - [x] Service workers: `serviceworker` event, `serviceWorkers()`, `serviceWorkers: 'block'` option
 - [x] WebSockets: `WebSocket` events (`framesent`, `framereceived`, `close`, `socketerror`), `routeWebSocket` + `WebSocketRoute`
-- [ ] Out-of-process iframes (site isolation on)
-- [ ] Background pages / extensions are N/A for headless shell — document
+- [x] Out-of-process iframes (site isolation on)
+- [x] Background pages / extensions are N/A for headless shell — `backgroundPages()` returns []
 
 ## Milestone 4 — tooling APIs
 

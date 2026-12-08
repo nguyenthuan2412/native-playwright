@@ -39,6 +39,10 @@ final class Page
     private array $wsRoutes = [];
     /** @var array<string, WebSocketRoute> "frameId:id" => route */
     private array $wsRouted = [];
+    /** @var array<string, int> out-of-process iframe sessions => listener id */
+    private array $childSessions = [];
+    /** @var list<string> page-level init scripts (re-applied to iframe sessions) */
+    private array $pageInitScripts = [];
     private bool $closed = false;
     private bool $fetchEnabled = false;
     private bool $fileChooserIntercepted = false;
@@ -61,8 +65,8 @@ final class Page
         $this->mouse = new Mouse($this, $this->keyboard);
         $this->touchscreen = new Touchscreen($this, $this->keyboard);
         $self = $this;
-        $this->listenerId = $t->on($sessionId, static function (string $method, array $params) use ($self): void {
-            $self->onProtocolEvent($method, $params);
+        $this->listenerId = $t->on($sessionId, static function (string $method, array $params) use ($self, $sessionId): void {
+            $self->onProtocolEvent($method, $params, $sessionId);
         });
     }
 
@@ -83,16 +87,22 @@ final class Page
         return $this->t->call($method, $params, $this->sessionId, $timeout ?? $this->timeoutSeconds([]));
     }
 
+    /** @internal send on a specific session (out-of-process iframes have their own) */
+    public function sendOn(string $session, string $method, array $params = [], ?float $timeout = null): array
+    {
+        return $this->t->call($method, $params, $session !== '' ? $session : $this->sessionId, $timeout ?? $this->timeoutSeconds([]));
+    }
+
     /** @param list<array{0:string,1?:array}> $calls */
     public function sendMany(array $calls): array
     {
         return $this->t->callMany($calls, $this->sessionId);
     }
 
-    public function releaseObject(string $objectId): void
+    public function releaseObject(string $objectId, string $session = ''): void
     {
         try {
-            $this->send('Runtime.releaseObject', ['objectId' => $objectId]);
+            $this->sendOn($session, 'Runtime.releaseObject', ['objectId' => $objectId]);
         } catch (Exception $e) {
         }
     }
@@ -103,7 +113,7 @@ final class Page
     }
 
     /** Runtime.callFunctionOn with returnByValue; target is $objectId or execution context $contextId. */
-    public function callFunction(string $fn, array $args, string $objectId = '', int $contextId = 0): mixed
+    public function callFunction(string $fn, array $args, string $objectId = '', int $contextId = 0, string $session = ''): mixed
     {
         $wrapped = 'async function (...a) { return (' . Util::SERIALIZER . ')(await (' . $fn . ').apply(this, a)); }';
         $p = ['functionDeclaration' => $wrapped, 'arguments' => $args, 'returnByValue' => true, 'awaitPromise' => true];
@@ -112,7 +122,7 @@ final class Page
         } else {
             $p['executionContextId'] = $contextId;
         }
-        $r = $this->send('Runtime.callFunctionOn', $p);
+        $r = $this->sendOn($session, 'Runtime.callFunctionOn', $p);
         if (isset($r['exceptionDetails'])) {
             $d = (array)$r['exceptionDetails'];
             throw new Exception('evaluate: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
@@ -134,7 +144,7 @@ final class Page
         } else {
             $p['executionContextId'] = $contextId;
         }
-        $r = $this->send('Runtime.callFunctionOn', $p);
+        $r = $this->sendOn($frame->session(), 'Runtime.callFunctionOn', $p);
         if (isset($r['exceptionDetails'])) {
             $d = (array)$r['exceptionDetails'];
             throw new Exception('evaluate: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
@@ -231,6 +241,12 @@ final class Page
     /** Called while the target is paused (waitForDebuggerOnStart). */
     public function initialize(?array $frameTree = null): void
     {
+        $this->initializeSession($this->sessionId, false);
+    }
+
+    /** @internal set up a page session, or the session of an out-of-process iframe */
+    private function initializeSession(string $sid, bool $child): void
+    {
         $ctx = $this->context;
         $o = $ctx->options();
         $calls = [
@@ -244,12 +260,15 @@ final class Page
             ]],
         ];
         foreach ($this->emulationCalls() as $c) {
+            if ($child && in_array($c[0], ['Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled'], true)) {
+                continue;
+            }
             $calls[] = $c;
         }
-        foreach ($ctx->initScripts() as $src) {
+        foreach (array_merge($ctx->initScripts(), $this->pageInitScripts) as $src) {
             $calls[] = ['Page.addScriptToEvaluateOnNewDocument', ['source' => $src]];
         }
-        foreach ($ctx->bindingNames() as $name) {
+        foreach (array_unique(array_merge($ctx->bindingNames(), array_keys($this->bindings))) as $name) {
             $calls[] = ['Runtime.addBinding', ['name' => '__pwlite_b_' . $name]];
             $calls[] = ['Page.addScriptToEvaluateOnNewDocument', ['source' => self::bindingScript($name)]];
         }
@@ -257,11 +276,50 @@ final class Page
             $calls[] = ['Fetch.enable', $this->fetchParams()];
             $this->fetchEnabled = true;
         }
-        // child targets of this page: dedicated workers (and out-of-process iframes when site isolation is on)
+        // child targets: dedicated workers, and out-of-process iframes when site isolation is on
         $calls[] = ['Target.setAutoAttach', ['autoAttach' => true, 'waitForDebuggerOnStart' => true, 'flatten' => true]];
         $calls[] = ['Runtime.runIfWaitingForDebugger'];
-        $res = $this->t->callMany($calls, $this->sessionId, true);
-        $this->loadFrameTree((array)($res[1]['frameTree'] ?? []));
+        $res = $this->t->callMany($calls, $sid, true);
+        $this->loadFrameTree((array)($res[1]['frameTree'] ?? []), '', $child ? $sid : '');
+    }
+
+    /** @internal an out-of-process iframe attached */
+    private function attachChildSession(string $sid, array $info): void
+    {
+        $self = $this;
+        $this->childSessions[$sid] = $this->t->on($sid, static function (string $method, array $params) use ($self, $sid): void {
+            $self->onProtocolEvent($method, $params, $sid);
+        });
+        $frame = $this->frames[(string)$info['targetId']] ?? null;
+        if ($frame !== null) {
+            $frame->sessionId = $sid;
+            $frame->resetContexts();
+        }
+        $this->t->async(static function () use ($self, $sid): void {
+            try {
+                $self->initializeChild($sid);
+            } catch (Exception $e) {
+            }
+        });
+    }
+
+    /** @internal */
+    public function initializeChild(string $sid): void
+    {
+        $this->initializeSession($sid, true);
+        $this->poke();
+    }
+
+    /** @internal send to the page session and every out-of-process iframe session */
+    public function sendAll(string $method, array $params = []): void
+    {
+        $this->send($method, $params);
+        foreach (array_keys($this->childSessions) as $sid) {
+            try {
+                $this->sendOn((string)$sid, $method, $params);
+            } catch (Exception $e) {
+            }
+        }
     }
 
     private function emulationCalls(): array
@@ -346,38 +404,50 @@ final class Page
         return ['media' => (string)($this->media['media'] ?? ''), 'features' => $features];
     }
 
-    private function loadFrameTree(array $tree, string $parent = ''): void
+    private function loadFrameTree(array $tree, string $parent = '', string $session = ''): void
     {
         if (!isset($tree['frame'])) {
             return;
         }
         $f = (array)$tree['frame'];
         $id = (string)$f['id'];
+        $parent = (string)($f['parentId'] ?? $parent);
         $frame = $this->frames[$id] ?? new Frame($this, $id, $parent);
         $frame->parentId = $parent;
-        $frame->url = (string)($f['url'] ?? '') . (string)($f['urlFragment'] ?? '');
-        $frame->name = (string)($f['name'] ?? '');
+        $frame->sessionId = $session;
+        // events (frameNavigated) may already have arrived with newer data than this snapshot
+        if ($frame->url === '') {
+            $frame->url = (string)($f['url'] ?? '') . (string)($f['urlFragment'] ?? '');
+        }
+        if ($frame->name === '') {
+            $frame->name = (string)($f['name'] ?? '');
+        }
         if ($frame->loaderId === '') {
             $frame->loaderId = (string)($f['loaderId'] ?? '');
         }
         $this->frames[$id] = $frame;
-        if ($parent === '') {
+        if ($parent === '' && $session === '') {
             $this->mainFrameId = $id;
         }
         foreach ((array)($tree['childFrames'] ?? []) as $child) {
-            $this->loadFrameTree((array)$child, $id);
+            $this->loadFrameTree((array)$child, $id, $session);
         }
     }
 
     // ------------------------------------------------------------ protocol events
 
-    public function onProtocolEvent(string $method, array $p): void
+    public function onProtocolEvent(string $method, array $p, string $session = ''): void
     {
+        if ($session === '') {
+            $session = $this->sessionId;
+        }
+        $childSession = $session === $this->sessionId ? '' : $session;
         switch ($method) {
             case 'Page.frameAttached':
                 $id = (string)$p['frameId'];
                 if (!isset($this->frames[$id])) {
                     $this->frames[$id] = new Frame($this, $id, (string)($p['parentFrameId'] ?? ''));
+                    $this->frames[$id]->sessionId = $childSession;
                     $this->emit('frameattached', $this->frames[$id]);
                 }
                 break;
@@ -388,9 +458,10 @@ final class Page
                 $frame = $this->frames[$id] ?? null;
                 if ($frame === null) {
                     $frame = new Frame($this, $id, $parent);
+                    $frame->sessionId = $childSession;
                     $this->frames[$id] = $frame;
                 }
-                if ($parent === '') {
+                if ($parent === '' && $childSession === '') {
                     $this->mainFrameId = $id;
                 }
                 $frame->url = (string)($f['url'] ?? '') . (string)($f['urlFragment'] ?? '');
@@ -452,9 +523,10 @@ final class Page
                 if ($frame === null && $fid !== '') {
                     // can arrive before Page.getFrameTree's result during initialize()
                     $frame = new Frame($this, $fid, '');
+                    $frame->sessionId = $childSession;
                     $this->frames[$fid] = $frame;
                 }
-                if ($frame !== null) {
+                if ($frame !== null && $frame->session() === $session) {
                     if (!empty($aux['isDefault'])) {
                         $frame->mainContext = (int)$c['id'];
                     } elseif (($c['name'] ?? '') === Injected::WORLD && $frame->utilContext === 0) {
@@ -466,12 +538,16 @@ final class Page
             case 'Runtime.executionContextDestroyed':
                 $cid = (int)$p['executionContextId'];
                 foreach ($this->frames as $frame) {
-                    $frame->contextDestroyed($cid);
+                    if ($frame->session() === $session) {
+                        $frame->contextDestroyed($cid);
+                    }
                 }
                 break;
             case 'Runtime.executionContextsCleared':
                 foreach ($this->frames as $frame) {
-                    $frame->resetContexts();
+                    if ($frame->session() === $session) {
+                        $frame->resetContexts();
+                    }
                 }
                 break;
             case 'Runtime.consoleAPICalled':
@@ -503,10 +579,10 @@ final class Page
                 $this->onDialog($p);
                 break;
             case 'Page.fileChooserOpened':
-                $this->emit('filechooser', new FileChooser($this, (int)($p['backendNodeId'] ?? 0), ($p['mode'] ?? '') === 'selectMultiple'));
+                $this->emit('filechooser', new FileChooser($this, (int)($p['backendNodeId'] ?? 0), ($p['mode'] ?? '') === 'selectMultiple', $this->frames[(string)($p['frameId'] ?? '')] ?? null));
                 break;
             case 'Network.requestWillBeSent':
-                $this->onRequest($p);
+                $this->onRequest($p, $session);
                 break;
             case 'Network.responseReceived':
                 $this->onResponse($p);
@@ -537,16 +613,16 @@ final class Page
                 break;
             case 'Fetch.requestPaused':
                 $self = $this;
-                $this->t->async(static function () use ($self, $p): void {
-                    $self->onRequestPaused($p);
+                $this->t->async(static function () use ($self, $p, $session): void {
+                    $self->onRequestPaused($p, $session);
                 });
                 break;
             case 'Fetch.authRequired':
                 $self = $this;
                 $cred = $this->context->httpCredentials();
-                $this->t->async(static function () use ($self, $p, $cred): void {
+                $this->t->async(static function () use ($self, $p, $cred, $session): void {
                     $resp = $cred === null ? ['response' => 'CancelAuth'] : ['response' => 'ProvideCredentials', 'username' => (string)$cred['username'], 'password' => (string)$cred['password']];
-                    $self->send('Fetch.continueWithAuth', ['requestId' => $p['requestId'], 'authChallengeResponse' => $resp]);
+                    $self->sendOn($session, 'Fetch.continueWithAuth', ['requestId' => $p['requestId'], 'authChallengeResponse' => $resp]);
                 });
                 break;
             case 'Target.attachedToTarget':
@@ -554,7 +630,9 @@ final class Page
                 $sid = (string)$p['sessionId'];
                 $self = $this;
                 $t = $this->t;
-                if (($info['type'] ?? '') === 'worker') {
+                if (($info['type'] ?? '') === 'iframe') {
+                    $this->attachChildSession($sid, $info);
+                } elseif (($info['type'] ?? '') === 'worker') {
                     $w = new Worker($this->t, $sid, (string)($info['url'] ?? ''), $this->timeoutSeconds([]));
                     $this->workers[$sid] = $w;
                     $this->t->async(static function () use ($self, $w): void {
@@ -576,6 +654,16 @@ final class Page
                 if ($w !== null) {
                     unset($this->workers[$sid]);
                     $w->didClose();
+                }
+                if (isset($this->childSessions[$sid])) {
+                    $this->t->off($sid, $this->childSessions[$sid]);
+                    unset($this->childSessions[$sid]);
+                    foreach ($this->frames as $f) {
+                        if ($f->sessionId === $sid) {
+                            $f->sessionId = '';
+                            $f->resetContexts();
+                        }
+                    }
                 }
                 break;
             case 'Network.webSocketCreated':
@@ -678,7 +766,7 @@ final class Page
         });
     }
 
-    private function onRequest(array $p): void
+    private function onRequest(array $p, string $session = ''): void
     {
         $id = (string)$p['requestId'];
         $r = (array)$p['request'];
@@ -709,6 +797,7 @@ final class Page
             $isNav,
             $redirectedFrom,
         );
+        $req->session = $session;
         $this->requests[$id] = $req;
         if ($isNav) {
             $this->navRequests[$loader] = $req;
@@ -778,10 +867,10 @@ final class Page
             return;
         }
         $this->fetchEnabled = $need;
-        $this->send($need ? 'Fetch.enable' : 'Fetch.disable', $need ? $this->fetchParams() : []);
+        $this->sendAll($need ? 'Fetch.enable' : 'Fetch.disable', $need ? $this->fetchParams() : []);
     }
 
-    public function onRequestPaused(array $p): void
+    public function onRequestPaused(array $p, string $session = ''): void
     {
         $nid = (string)($p['networkId'] ?? $p['requestId']);
         $req = $this->requests[$nid] ?? null;
@@ -790,7 +879,7 @@ final class Page
             $req = new Request($this, $nid, (string)$r['url'] . (string)($r['urlFragment'] ?? ''), (string)$r['method'], (array)($r['headers'] ?? []),
                 isset($r['postData']) ? (string)$r['postData'] : null, strtolower((string)($p['resourceType'] ?? 'other')), (string)($p['frameId'] ?? ''), false);
         }
-        $route = new Route($this, (string)$p['requestId'], $req);
+        $route = new Route($this, (string)$p['requestId'], $req, $session);
         $base = $this->context->baseURL();
         $handlers = array_merge(array_reverse($this->routes), array_reverse($this->context->routeHandlers()));
         try {
@@ -877,10 +966,8 @@ final class Page
     public function installBinding(string $name): void
     {
         $src = self::bindingScript($name);
-        $this->sendMany([
-            ['Runtime.addBinding', ['name' => '__pwlite_b_' . $name]],
-            ['Page.addScriptToEvaluateOnNewDocument', ['source' => $src]],
-        ]);
+        $this->sendAll('Runtime.addBinding', ['name' => '__pwlite_b_' . $name]);
+        $this->sendAll('Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);
         foreach ($this->frames as $f) {
             try {
                 $f->evaluate($src);
@@ -1051,7 +1138,9 @@ final class Page
 
     public function addInitScript(string|array $script, mixed $arg = null): void
     {
-        $this->send('Page.addScriptToEvaluateOnNewDocument', ['source' => BrowserContext::scriptSource($script, $arg)]);
+        $src = BrowserContext::scriptSource($script, $arg);
+        $this->pageInitScripts[] = $src;
+        $this->sendAll('Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -1594,7 +1683,7 @@ final class Page
                 $this->media[$k] = $options[$k];
             }
         }
-        $this->send('Emulation.setEmulatedMedia', $this->mediaParams());
+        $this->sendAll('Emulation.setEmulatedMedia', $this->mediaParams());
     }
 
     public function setExtraHTTPHeaders(array $headers): void
@@ -1606,7 +1695,7 @@ final class Page
     public function applyExtraHeaders(): void
     {
         $h = array_merge($this->context->extraHTTPHeaders(), $this->extraHeaders);
-        $this->send('Network.setExtraHTTPHeaders', ['headers' => (object)$h]);
+        $this->sendAll('Network.setExtraHTTPHeaders', ['headers' => (object)$h]);
     }
 
     public function bringToFront(): void

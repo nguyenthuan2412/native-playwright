@@ -11,10 +11,10 @@ class JSHandle
     {
     }
 
-    /** Page (for frames) or Worker that owns the JavaScript realm of this value. */
-    private function scope(): Page|Worker
+    /** Frame or Worker that owns the JavaScript realm of this value (both talk to the right CDP session). */
+    private function scope(): Frame|Worker
     {
-        return $this->frame instanceof Frame ? $this->frame->page() : $this->frame;
+        return $this->frame;
     }
 
     /** @internal */

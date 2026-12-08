@@ -835,6 +835,28 @@ function suite(): void
         $p->close();
     });
 
+
+    check('site isolation: out-of-process iframes', function () {
+        $b = Playwright::chromium()->launch(['siteIsolation' => true]);
+        $p = $b->newPage();
+        $p->route('**/oopif-api.json', fn(Route $r) => $r->fulfill(['json' => ['mocked' => 'yes']]));
+        $p->goto(BASE . '/second.html');
+        $p->evaluate('() => new Promise(r => { const f = document.createElement("iframe"); f.id = "oop"; f.src = "http://localhost:8002/frame.html"; f.onload = r; document.body.prepend(f); })');
+        $types = array_column($b->newBrowserCDPSession()->send('Target.getTargets')['targetInfos'], 'type');
+        ok(in_array('iframe', $types, true), 'iframe should be out-of-process: ' . json_encode($types));
+        $fl = $p->frameLocator('#oop');
+        $fl->getByPlaceholder('in frame')->fill('oop text');
+        eq($fl->getByPlaceholder('in frame')->inputValue(), 'oop text');
+        $fl->getByRole('button')->click();
+        expect($fl->getByRole('button'))->toHaveText('frame clicked');
+        $frame = $p->frame(['url' => '/localhost:8002/']);
+        ok($frame !== null, 'frame() finds the OOPIF');
+        eq($frame->evaluate('location.host'), 'localhost:8002');
+        eq($frame->evaluate('async () => (await fetch("/oopif-api.json")).json()'), ['mocked' => 'yes']);
+        ok($fl->getByRole('button')->boundingBox()['y'] > 0);
+        $b->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

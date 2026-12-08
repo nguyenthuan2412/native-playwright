@@ -13,6 +13,8 @@ final class Frame
     public int $sameDocumentNavigations = 0;
     public bool $detached = false;
     public int $mainContext = 0;
+    /** CDP session of this frame ('' = the page session; out-of-process iframes have their own) */
+    public string $sessionId = '';
     public int $utilContext = 0;
     private int $injectedContext = 0;
 
@@ -23,6 +25,48 @@ final class Frame
     public function page(): Page
     {
         return $this->page;
+    }
+
+    /** @internal */
+    public function session(): string
+    {
+        return $this->sessionId !== '' ? $this->sessionId : $this->page->sessionId;
+    }
+
+    /** @internal CDP call on this frame's session */
+    public function send(string $method, array $params = [], ?float $timeout = null): array
+    {
+        return $this->page->sendOn($this->session(), $method, $params, $timeout);
+    }
+
+    /** @internal */
+    public function callFunction(string $fn, array $args, string $objectId = '', int $contextId = 0): mixed
+    {
+        return $this->page->callFunction($fn, $args, $objectId, $contextId, $this->session());
+    }
+
+    /** @internal */
+    public function callUserFunction(string $js, mixed $arg, array $lead, string $objectId, int $contextId, bool $returnHandle, mixed $owner = null): mixed
+    {
+        return $this->page->callUserFunction($js, $arg, $lead, $objectId, $contextId, $returnHandle, $this);
+    }
+
+    /** @internal call fn with `this` = the given object */
+    public function callOnObject(string $objectId, string $fn): mixed
+    {
+        return $this->callFunction($fn, [], $objectId);
+    }
+
+    /** @internal */
+    public function releaseObject(string $objectId): void
+    {
+        $this->page->releaseObject($objectId, $this->session());
+    }
+
+    /** @internal */
+    public function wrapHandle(array $remote, mixed $owner = null): JSHandle
+    {
+        return $this->page->wrapHandle($remote, $this);
     }
 
     public function url(): string
@@ -94,18 +138,18 @@ final class Frame
             return $this->utilContext;
         }
         if ($this->utilContext === 0) {
-            $r = $this->page->send('Page.createIsolatedWorld', [
+            $r = $this->send('Page.createIsolatedWorld', [
                 'frameId' => $this->id, 'worldName' => Injected::WORLD, 'grantUniveralAccess' => true,
             ]);
             $this->utilContext = (int)$r['executionContextId'];
         }
         $ctx = $this->utilContext;
-        $r = $this->page->send('Runtime.evaluate', ['expression' => Injected::SOURCE, 'contextId' => $ctx, 'returnByValue' => true]);
+        $r = $this->send('Runtime.evaluate', ['expression' => Injected::SOURCE, 'contextId' => $ctx, 'returnByValue' => true]);
         if (isset($r['exceptionDetails'])) {
             throw new Exception('Failed to inject: ' . (string)($r['exceptionDetails']['exception']['description'] ?? $r['exceptionDetails']['text'] ?? ''));
         }
         foreach (Selectors::engines() as $name => $src) {
-            $this->page->send('Runtime.evaluate', ['contextId' => $ctx, 'expression' => '(() => { const e = (' . $src . '); __pwlite.registerEngine('
+            $this->send('Runtime.evaluate', ['contextId' => $ctx, 'expression' => '(() => { const e = (' . $src . '); __pwlite.registerEngine('
                 . Locator::js($name) . ', typeof e === "function" ? e() : e); })()']);
         }
         $this->injectedContext = $ctx;
@@ -118,7 +162,7 @@ final class Frame
         for ($attempt = 0; ; $attempt++) {
             try {
                 $ctx = $this->ensureUtil();
-                $r = $this->page->send('Runtime.evaluate', [
+                $r = $this->send('Runtime.evaluate', [
                     'expression' => $expression, 'contextId' => $ctx, 'returnByValue' => $byValue, 'awaitPromise' => true,
                 ]);
             } catch (Exception $e) {
@@ -158,8 +202,8 @@ final class Frame
     /** @internal main-world element objectId -> the same element in the utility world */
     public function adoptToUtil(string $objectId): string
     {
-        $node = (array)($this->page->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
-        $r = $this->page->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->ensureUtil()]);
+        $node = (array)($this->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
+        $r = $this->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->ensureUtil()]);
         return (string)$r['object']['objectId'];
     }
 
@@ -175,9 +219,9 @@ final class Frame
     /** Move an element from the utility world into the main world; returns the new objectId. */
     public function adoptToMain(string $objectId): string
     {
-        $node = (array)($this->page->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
-        $this->page->releaseObject($objectId);
-        $r = $this->page->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->mainContextId()]);
+        $node = (array)($this->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
+        $this->releaseObject($objectId);
+        $r = $this->send('DOM.resolveNode', ['backendNodeId' => $node['backendNodeId'], 'executionContextId' => $this->mainContextId()]);
         return (string)$r['object']['objectId'];
     }
 
@@ -191,10 +235,23 @@ final class Frame
         if ($parent === null) {
             return [0.0, 0.0];
         }
-        $owner = $this->page->send('DOM.getFrameOwner', ['frameId' => $this->id]);
-        $box = $this->page->send('DOM.getBoxModel', ['backendNodeId' => $owner['backendNodeId']]);
+        // box of the <iframe> element, measured in its own session; that session's coordinates start at the
+        // top-left of its root frame, so add the root frame's offset for out-of-process iframes
+        $owner = $parent->send('DOM.getFrameOwner', ['frameId' => $this->id]);
+        $box = $parent->send('DOM.getBoxModel', ['backendNodeId' => $owner['backendNodeId']]);
         $q = (array)$box['model']['content'];
-        return [(float)$q[0], (float)$q[1]];
+        [$rx, $ry] = $parent->sessionRootOffset();
+        return [(float)$q[0] + $rx, (float)$q[1] + $ry];
+    }
+
+    /** @internal offset of the top-most frame sharing this frame's session */
+    public function sessionRootOffset(): array
+    {
+        $root = $this;
+        while (($p = $root->parentFrame()) !== null && $p->session() === $this->session()) {
+            $root = $p;
+        }
+        return $root->parentId === '' ? [0.0, 0.0] : $root->offset();
     }
 
     // ------------------------------------------------------------ navigation
@@ -232,7 +289,7 @@ final class Frame
             $p['referrer'] = (string)$options['referer'];
         }
         $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
-        $r = $this->page->send('Page.navigate', $p, $timeout);
+        $r = $this->send('Page.navigate', $p, $timeout);
         if (isset($r['errorText']) && $r['errorText'] !== '') {
             throw new Exception("page.goto: {$r['errorText']} at $url");
         }
@@ -350,14 +407,14 @@ final class Frame
         for ($attempt = 0; ; $attempt++) {
             try {
                 if (Util::isFunction($js)) {
-                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), false, $this);
+                    return $this->callUserFunction($js, $arg, [], '', $this->mainContextId(), false, $this);
                 }
                 // by reference first: primitives come back inline (1 round trip), objects get serialized safely
                 $p = ['expression' => $js, 'returnByValue' => false, 'awaitPromise' => true];
                 if ($this->parentId !== '' || $this->mainContext !== 0) {
                     $p['contextId'] = $this->mainContextId();
                 }
-                $r = $this->page->send('Runtime.evaluate', $p);
+                $r = $this->send('Runtime.evaluate', $p);
                 if (isset($r['exceptionDetails'])) {
                     $d = (array)$r['exceptionDetails'];
                     throw new Exception('page.evaluate: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
@@ -368,9 +425,9 @@ final class Frame
                 }
                 $oid = (string)$res['objectId'];
                 try {
-                    return $this->page->callFunction('function () { return this; }', [], $oid);
+                    return $this->callFunction('function () { return this; }', [], $oid);
                 } finally {
-                    $this->page->releaseObject($oid);
+                    $this->releaseObject($oid);
                 }
             } catch (Exception $e) {
                 if ($attempt < 3 && self::isContextLost($e->getMessage())) {
@@ -388,14 +445,14 @@ final class Frame
         for ($attempt = 0; ; $attempt++) {
             try {
                 if (Util::isFunction($js)) {
-                    return $this->page->callUserFunction($js, $arg, [], '', $this->mainContextId(), true, $this);
+                    return $this->callUserFunction($js, $arg, [], '', $this->mainContextId(), true, $this);
                 }
-                $r = $this->page->send('Runtime.evaluate', ['expression' => $js, 'contextId' => $this->mainContextId(), 'returnByValue' => false, 'awaitPromise' => true]);
+                $r = $this->send('Runtime.evaluate', ['expression' => $js, 'contextId' => $this->mainContextId(), 'returnByValue' => false, 'awaitPromise' => true]);
                 if (isset($r['exceptionDetails'])) {
                     $d = (array)$r['exceptionDetails'];
                     throw new Exception('evaluateHandle: ' . (string)($d['exception']['description'] ?? $d['text'] ?? 'error'));
                 }
-                return $this->page->wrapHandle((array)$r['result'], $this);
+                return $this->wrapHandle((array)$r['result'], $this);
             } catch (Exception $e) {
                 if ($attempt < 3 && self::isContextLost($e->getMessage())) {
                     $this->mainContext = 0;
@@ -434,7 +491,7 @@ final class Frame
             $wrapper = 'async (arg) => { const fn = (' . $fn . '); const end = Date.now() + ' . $slice . '; '
                 . 'for (;;) { const v = await fn(arg); if (v) return { ok: true, v }; if (Date.now() >= end) return { ok: false }; await ' . $wait . '; } }';
             try {
-                $r = $this->page->callFunction($wrapper, [['value' => $arg]], '', $this->mainContextId());
+                $r = $this->callFunction($wrapper, [['value' => $arg]], '', $this->mainContextId());
                 if (is_array($r) && !empty($r['ok'])) {
                     return $r['v'] ?? true;
                 }
