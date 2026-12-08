@@ -139,6 +139,29 @@ final class BrowserContext
     }
 
     private ?APIRequestContext $request = null;
+    private ?Clock $clock = null;
+    private string $clockScript = '';
+
+    /** Fake time for every page of this context. */
+    public function clock(): Clock
+    {
+        return $this->clock ??= new Clock($this);
+    }
+
+    /** @internal */
+    public function clockScript(): string
+    {
+        return $this->clockScript;
+    }
+
+    /** @internal replace the clock init script in all pages */
+    public function installClockScript(string $src): void
+    {
+        $this->clockScript = $src;
+        foreach ($this->pages as $p) {
+            $p->setClockScript($src);
+        }
+    }
     /** @var array<string, Worker> */
     private array $serviceWorkers = [];
 

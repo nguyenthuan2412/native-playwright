@@ -1111,6 +1111,29 @@ static const char np_src_7[] =
     "    }\n"
     "\n"
     "    private \077APIRequestContext $request = null;\n"
+    "    private \077Clock $clock = null;\n"
+    "    private string $clockScript = '';\n"
+    "\n"
+    "    /** Fake time for every page of this context. */\n"
+    "    public function clock(): Clock\n"
+    "    {\n"
+    "        return $this->clock \077\077= new Clock($this);\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function clockScript(): string\n"
+    "    {\n"
+    "        return $this->clockScript;\n"
+    "    }\n"
+    "\n"
+    "    /** @internal replace the clock init script in all pages */\n"
+    "    public function installClockScript(string $src): void\n"
+    "    {\n"
+    "        $this->clockScript = $src;\n"
+    "        foreach ($this->pages as $p) {\n"
+    "            $p->setClockScript($src);\n"
+    "        }\n"
+    "    }\n"
     "    /** @var array<string, Worker> */\n"
     "    private array $serviceWorkers = [];\n"
     "\n"
@@ -1699,7 +1722,10 @@ static const char np_src_8[] =
     "                $args = array_values(array_filter($args, static fn(string $a): bool => $a !== '--headless'));\n"
     "            }\n"
     "            $features = self::DISABLED_FEATURES;\n"
-    "            if (!($options['siteIsolation'] \077\077 false)) {\n"
+    "            if ($options['siteIsolation'] \077\077 false) {\n"
+    "                // chrome-headless-shell does not isolate sites unless asked to\n"
+    "                $args[] = '--site-per-process';\n"
+    "            } else {\n"
     "                // keep cross-origin iframes in-process: fewer processes, simpler frame handling\n"
     "                $args[] = '--disable-site-isolation-trials';\n"
     "                $features[] = 'IsolateOrigins';\n"
@@ -1842,6 +1868,199 @@ static const char np_src_10[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
+    "/**\n"
+    " * Fake time for pages (Playwright Clock), available as $context->clock() and $page->clock().\n"
+    " *\n"
+    " *   $page->clock()->install(['time' => '2024-02-02T08:00:00']);\n"
+    " *   $page->goto('/');\n"
+    " *   $page->clock()->pauseAt('2024-02-02T10:00:00');\n"
+    " *   $page->clock()->fastForward('30:00');\n"
+    " *   $page->clock()->runFor(2000);\n"
+    " *\n"
+    " * Times are a Unix timestamp in milliseconds (int/float), a date string, or a DateTimeInterface.\n"
+    " * Durations are milliseconds or \"mm:ss\" / \"hh:mm:ss\" strings.\n"
+    " * The state is replayed into every new document of the context.\n"
+    " */\n"
+    "final class Clock\n"
+    "{\n"
+    "    /** @var list<array> operations, replayed into new documents */\n"
+    "    private array $log = [];\n"
+    "    private string $scriptId = '';\n"
+    "\n"
+    "    public function __construct(private BrowserContext $context)\n"
+    "    {\n"
+    "    }\n"
+    "\n"
+    "    public static function toMillis(int|float|string|\\DateTimeInterface $t): float\n"
+    "    {\n"
+    "        if ($t instanceof \\DateTimeInterface) {\n"
+    "            return (float)$t->format('U.u') * 1000;\n"
+    "        }\n"
+    "        if (is_int($t) || is_float($t)) {\n"
+    "            return (float)$t;\n"
+    "        }\n"
+    "        $ts = strtotime($t);\n"
+    "        if ($ts === false) {\n"
+    "            throw new Exception(\"Invalid time: $t\");\n"
+    "        }\n"
+    "        // keep milliseconds of ISO strings\n"
+    "        $ms = preg_match('/\\.(\\d{1,3})/', $t, $m) === 1 \077 (int)str_pad($m[1], 3, '0') : 0;\n"
+    "        return (float)$ts * 1000 + $ms;\n"
+    "    }\n"
+    "\n"
+    "    public static function toDuration(int|float|string $d): float\n"
+    "    {\n"
+    "        if (is_int($d) || is_float($d)) {\n"
+    "            return (float)$d;\n"
+    "        }\n"
+    "        $parts = array_map('floatval', explode(':', $d));\n"
+    "        $ms = 0.0;\n"
+    "        foreach ($parts as $p) {\n"
+    "            $ms = $ms * 60 + $p;\n"
+    "        }\n"
+    "        return $ms * 1000;\n"
+    "    }\n"
+    "\n"
+    "    private function run(string $op, mixed $arg = null): void\n"
+    "    {\n"
+    "        $this->log[] = [$op, $arg];\n"
+    "        $this->context->installClockScript(self::SCRIPT . \"\\n__pwliteClock.replay(\" . Locator::js($this->log) . ');');\n"
+    "        foreach ($this->context->pages() as $page) {\n"
+    "            foreach ($page->frames() as $f) {\n"
+    "                try {\n"
+    "                    $f->evaluate('(c) => { ' . self::SCRIPT . '; return __pwliteClock.apply(c[0], c[1]); }', [$op, $arg]);\n"
+    "                } catch (Exception $e) {\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /** Install fake timers. options: time (start time, default now). Time keeps flowing until pauseAt(). */\n"
+    "    public function install(array $options = []): void\n"
+    "    {\n"
+    "        $this->run('install', isset($options['time']) \077 self::toMillis($options['time']) : null);\n"
+    "    }\n"
+    "\n"
+    "    /** Jump forward, firing each due timer at most once. */\n"
+    "    public function fastForward(int|float|string $ticks): void\n"
+    "    {\n"
+    "        $this->run('fastForward', self::toDuration($ticks));\n"
+    "    }\n"
+    "\n"
+    "    /** Advance time, firing every timer that comes due (in order, including ones scheduled meanwhile). */\n"
+    "    public function runFor(int|float|string $ticks): void\n"
+    "    {\n"
+    "        $this->run('runFor', self::toDuration($ticks));\n"
+    "    }\n"
+    "\n"
+    "    /** Jump to $time firing due timers, then stop time. */\n"
+    "    public function pauseAt(int|float|string|\\DateTimeInterface $time): void\n"
+    "    {\n"
+    "        $this->run('pauseAt', self::toMillis($time));\n"
+    "    }\n"
+    "\n"
+    "    /** Let time flow again after pauseAt(). */\n"
+    "    public function resume(): void\n"
+    "    {\n"
+    "        $this->run('resume');\n"
+    "    }\n"
+    "\n"
+    "    /** Date.now() and new Date() always return $time; timers keep running. */\n"
+    "    public function setFixedTime(int|float|string|\\DateTimeInterface $time): void\n"
+    "    {\n"
+    "        $this->run('setFixedTime', self::toMillis($time));\n"
+    "    }\n"
+    "\n"
+    "    /** Change the current time without firing timers. */\n"
+    "    public function setSystemTime(int|float|string|\\DateTimeInterface $time): void\n"
+    "    {\n"
+    "        $this->run('setSystemTime', self::toMillis($time));\n"
+    "    }\n"
+    "\n"
+    "    /** @internal fake-timer implementation injected into pages */\n"
+    "    public const SCRIPT = <<<'JS'\n"
+    "if (!globalThis.__pwliteClock) (() => {\n"
+    "  const RealDate = Date, realNow = () => RealDate.now();\n"
+    "  const real = { setTimeout, clearTimeout, setInterval, clearInterval,\n"
+    "    raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame,\n"
+    "    perfNow: performance.now.bind(performance) };\n"
+    "  let installed = false, fixed = null, paused = false, base = realNow(), wallAtBase = realNow(), origin = base;\n"
+    "  const timers = new Map(); let seq = 1, wake = null;\n"
+    "  const now = () => fixed !== null \077 fixed : base + (paused \077 0 : realNow() - wallAtBase);\n"
+    "  const setNow = t => { base = t; wallAtBase = realNow(); };\n"
+    "  function add(fn, delay, args, interval, raf) {\n"
+    "    const id = seq++; delay = Math.max(0, +delay || 0);\n"
+    "    timers.set(id, { id, fn, args, at: now() + delay, interval: interval \077 Math.max(1, delay) : 0, raf });\n"
+    "    schedule(); return id;\n"
+    "  }\n"
+    "  function next(limit) {\n"
+    "    let best = null;\n"
+    "    for (const t of timers.values()) if (t.at <= limit && (!best || t.at < best.at || (t.at === best.at && t.id < best.id))) best = t;\n"
+    "    return best;\n"
+    "  }\n"
+    "  function fire(t) {\n"
+    "    if (t.interval) t.at += t.interval; else timers.delete(t.id);\n"
+    "    try { typeof t.fn === 'function' \077 t.fn.apply(globalThis, t.raf \077 [now() - origin] : t.args) : (0, eval)(String(t.fn)); } catch (e) { real.setTimeout(() => { throw e; }); }\n"
+    "  }\n"
+    "  function schedule() {\n"
+    "    if (wake) { real.clearTimeout(wake); wake = null; }\n"
+    "    if (!installed || paused || !timers.size) return;\n"
+    "    const t = next(Infinity);\n"
+    "    wake = real.setTimeout(() => { wake = null; let n; while ((n = next(now()))) fire(n); schedule(); }, Math.max(0, t.at - now()));\n"
+    "  }\n"
+    "  function advance(ms, every) {\n"
+    "    const target = now() + ms; const wasPaused = paused; paused = true;\n"
+    "    if (every) { let n; while ((n = next(target))) { setNow(n.at); fire(n); } }\n"
+    "    else { const due = [...timers.values()].filter(t => t.at <= target).sort((a, b) => a.at - b.at || a.id - b.id); for (const t of due) if (timers.has(t.id)) { setNow(Math.max(now(), t.at)); fire(t); } }\n"
+    "    setNow(target); paused = wasPaused; schedule();\n"
+    "  }\n"
+    "  function install(time) {\n"
+    "    if (installed) return; installed = true;\n"
+    "    if (time != null) setNow(time); origin = now();\n"
+    "    class FakeDate extends RealDate {\n"
+    "      constructor(...a) { if (!a.length) super(now()); else super(...a); }\n"
+    "      static now() { return Math.floor(now()); }\n"
+    "    }\n"
+    "    FakeDate.parse = RealDate.parse; FakeDate.UTC = RealDate.UTC;\n"
+    "    globalThis.Date = FakeDate;\n"
+    "    globalThis.setTimeout = (fn, d, ...a) => add(fn, d, a, false);\n"
+    "    globalThis.setInterval = (fn, d, ...a) => add(fn, d, a, true);\n"
+    "    globalThis.clearTimeout = globalThis.clearInterval = id => { timers.delete(id); schedule(); };\n"
+    "    if (real.raf) { globalThis.requestAnimationFrame = fn => add(fn, 16, [], false, true); globalThis.cancelAnimationFrame = id => timers.delete(id); }\n"
+    "    performance.now = () => now() - origin;\n"
+    "  }\n"
+    "  globalThis.__pwliteClock = {\n"
+    "    apply(op, arg) {\n"
+    "      switch (op) {\n"
+    "        case 'install': install(arg); break;\n"
+    "        case 'fastForward': if (!installed) install(); advance(arg, false); break;\n"
+    "        case 'runFor': if (!installed) install(); advance(arg, true); break;\n"
+    "        case 'pauseAt': if (!installed) install(); advance(Math.max(0, arg - now()), false); setNow(arg); paused = true; schedule(); break;\n"
+    "        case 'resume': paused = false; setNow(now()); schedule(); break;\n"
+    "        case 'setFixedTime': fixed = arg; if (!installed) { const D = RealDate; globalThis.Date = class extends D { constructor(...a) { if (!a.length) super(fixed); else super(...a); } static now() { return fixed; } }; } break;\n"
+    "        case 'setSystemTime': fixed = null; setNow(arg); schedule(); break;\n"
+    "      }\n"
+    "      return true;\n"
+    "    },\n"
+    "    // a new document: rebuild the state; timers of the previous document are gone, so only time matters\n"
+    "    replay(log) {\n"
+    "      for (const [op, arg] of log) {\n"
+    "        if (op === 'install' || op === 'setFixedTime' || op === 'setSystemTime') this.apply(op, arg);\n"
+    "        else if (op === 'pauseAt') { if (!installed) install(); setNow(arg); paused = true; }\n"
+    "        else if (op === 'resume') this.apply('resume');\n"
+    "        else if (op === 'fastForward' || op === 'runFor') setNow(now() + arg);\n"
+    "      }\n"
+    "    },\n"
+    "  };\n"
+    "})();\n"
+    "JS;\n"
+    "}\n"
+    "\n";
+
+static const char np_src_11[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
     "use NativePlaywright\\Native\\Pipe;\n"
     "\n"
     "/** One Chrome process + its CDP pipe. Raw frames come from the native Pipe class (ext/pipe.c). */\n"
@@ -1925,7 +2144,7 @@ static const char np_src_10[] =
     "}\n"
     "\n";
 
-static const char np_src_11[] =
+static const char np_src_12[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -1970,7 +2189,7 @@ static const char np_src_11[] =
     "}\n"
     "\n";
 
-static const char np_src_12[] =
+static const char np_src_13[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2095,7 +2314,7 @@ static const char np_src_12[] =
     "}\n"
     "\n";
 
-static const char np_src_13[] =
+static const char np_src_14[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2158,7 +2377,7 @@ static const char np_src_13[] =
     "}\n"
     "\n";
 
-static const char np_src_14[] =
+static const char np_src_15[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2257,7 +2476,7 @@ static const char np_src_14[] =
     "}\n"
     "\n";
 
-static const char np_src_15[] =
+static const char np_src_16[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2412,7 +2631,7 @@ static const char np_src_15[] =
     "}\n"
     "\n";
 
-static const char np_src_16[] =
+static const char np_src_17[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2522,7 +2741,7 @@ static const char np_src_16[] =
     "}\n"
     "\n";
 
-static const char np_src_17[] =
+static const char np_src_18[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2531,7 +2750,7 @@ static const char np_src_17[] =
     "}\n"
     "\n";
 
-static const char np_src_18[] =
+static const char np_src_19[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2676,7 +2895,7 @@ static const char np_src_18[] =
     "}\n"
     "\n";
 
-static const char np_src_19[] =
+static const char np_src_20[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2686,7 +2905,7 @@ static const char np_src_19[] =
     "}\n"
     "\n";
 
-static const char np_src_20[] =
+static const char np_src_21[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2715,7 +2934,7 @@ static const char np_src_20[] =
     "}\n"
     "\n";
 
-static const char np_src_21[] =
+static const char np_src_22[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3445,7 +3664,7 @@ static const char np_src_21[] =
     "}\n"
     "\n";
 
-static const char np_src_22[] =
+static const char np_src_23[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3528,7 +3747,7 @@ static const char np_src_22[] =
     "}\n"
     "\n";
 
-static const char np_src_23[] =
+static const char np_src_24[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3789,7 +4008,7 @@ static const char np_src_23[] =
     "}\n"
     "\n";
 
-static const char np_src_24[] =
+static const char np_src_25[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4511,7 +4730,7 @@ static const char np_src_24[] =
     "}\n"
     "\n";
 
-static const char np_src_25[] =
+static const char np_src_26[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4544,7 +4763,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4659,7 +4878,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4884,7 +5103,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5759,7 +5978,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5985,7 +6204,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6094,7 +6313,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6140,6 +6359,8 @@ static const char np_src_31[] =
     "    private array $childSessions = [];\n"
     "    /** @var list<string> page-level init scripts (re-applied to iframe sessions) */\n"
     "    private array $pageInitScripts = [];\n"
+    "    /** @var array<string, string> session => identifier of the clock init script */\n"
+    "    private array $clockScriptIds = [];\n"
     "    private bool $closed = false;\n"
     "    private bool $fetchEnabled = false;\n"
     "    private bool $fileChooserIntercepted = false;\n"
@@ -6373,10 +6594,18 @@ static const char np_src_31[] =
     "            $calls[] = ['Fetch.enable', $this->fetchParams()];\n"
     "            $this->fetchEnabled = true;\n"
     "        }\n"
+    "        $clockIndex = -1;\n"
+    "        if ($ctx->clockScript() !== '') {\n"
+    "            $clockIndex = count($calls);\n"
+    "            $calls[] = ['Page.addScriptToEvaluateOnNewDocument', ['source' => $ctx->clockScript()]];\n"
+    "        }\n"
     "        // child targets: dedicated workers, and out-of-process iframes when site isolation is on\n"
     "        $calls[] = ['Target.setAutoAttach', ['autoAttach' => true, 'waitForDebuggerOnStart' => true, 'flatten' => true]];\n"
     "        $calls[] = ['Runtime.runIfWaitingForDebugger'];\n"
     "        $res = $this->t->callMany($calls, $sid, true);\n"
+    "        if ($clockIndex >= 0) {\n"
+    "            $this->clockScriptIds[$sid] = (string)($res[$clockIndex]['identifier'] \077\077 '');\n"
+    "        }\n"
     "        $this->loadFrameTree((array)($res[1]['frameTree'] \077\077 []), '', $child \077 $sid : '');\n"
     "    }\n"
     "\n"
@@ -7159,6 +7388,28 @@ static const char np_src_31[] =
     "        $route\077->dispatch($m);\n"
     "    }\n"
     "\n"
+    "    /** Fake time (shared with the context): see Clock. */\n"
+    "    public function clock(): Clock\n"
+    "    {\n"
+    "        return $this->context->clock();\n"
+    "    }\n"
+    "\n"
+    "    /** @internal */\n"
+    "    public function setClockScript(string $src): void\n"
+    "    {\n"
+    "        foreach (array_merge([$this->sessionId], array_keys($this->childSessions)) as $sid) {\n"
+    "            $sid = (string)$sid;\n"
+    "            try {\n"
+    "                if (($this->clockScriptIds[$sid] \077\077 '') !== '') {\n"
+    "                    $this->sendOn($sid, 'Page.removeScriptToEvaluateOnNewDocument', ['identifier' => $this->clockScriptIds[$sid]]);\n"
+    "                }\n"
+    "                $r = $this->sendOn($sid, 'Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);\n"
+    "                $this->clockScriptIds[$sid] = (string)($r['identifier'] \077\077 '');\n"
+    "            } catch (Exception $e) {\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
     "    /** Up to 200 most recent console messages. */\n"
     "    public function consoleMessages(): array\n"
     "    {\n"
@@ -7914,7 +8165,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -7987,7 +8238,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8036,7 +8287,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8205,7 +8456,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8345,7 +8596,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8493,7 +8744,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8517,7 +8768,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8733,7 +8984,7 @@ static const char np_src_38[] =
     "}\n"
     "\n";
 
-static const char np_src_39[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8796,7 +9047,7 @@ static const char np_src_39[] =
     "}\n"
     "\n";
 
-static const char np_src_40[] =
+static const char np_src_41[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8901,7 +9152,7 @@ static const char np_src_40[] =
     "}\n"
     "\n";
 
-static const char np_src_41[] =
+static const char np_src_42[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8910,7 +9161,7 @@ static const char np_src_41[] =
     "}\n"
     "\n";
 
-static const char np_src_42[] =
+static const char np_src_43[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8931,7 +9182,7 @@ static const char np_src_42[] =
     "}\n"
     "\n";
 
-static const char np_src_43[] =
+static const char np_src_44[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9118,7 +9369,7 @@ static const char np_src_43[] =
     "}\n"
     "\n";
 
-static const char np_src_44[] =
+static const char np_src_45[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9366,7 +9617,7 @@ static const char np_src_44[] =
     "}\n"
     "\n";
 
-static const char np_src_45[] =
+static const char np_src_46[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9409,7 +9660,7 @@ static const char np_src_45[] =
     "}\n"
     "\n";
 
-static const char np_src_46[] =
+static const char np_src_47[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9473,7 +9724,7 @@ static const char np_src_46[] =
     "}\n"
     "\n";
 
-static const char np_src_47[] =
+static const char np_src_48[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9704,7 +9955,7 @@ static const char np_src_47[] =
     "}\n"
     "\n";
 
-static const char np_src_48[] =
+static const char np_src_49[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9857,45 +10108,46 @@ static const np_library_entry np_library[] = {
     {"BrowserContext", np_src_7, sizeof(np_src_7) - 1},
     {"BrowserType", np_src_8, sizeof(np_src_8) - 1},
     {"CDPSession", np_src_9, sizeof(np_src_9) - 1},
-    {"Connection", np_src_10, sizeof(np_src_10) - 1},
-    {"ConsoleMessage", np_src_11, sizeof(np_src_11) - 1},
-    {"CookieJar", np_src_12, sizeof(np_src_12) - 1},
-    {"Dialog", np_src_13, sizeof(np_src_13) - 1},
-    {"Download", np_src_14, sizeof(np_src_14) - 1},
-    {"ElementHandle", np_src_15, sizeof(np_src_15) - 1},
-    {"EventEmitter", np_src_16, sizeof(np_src_16) - 1},
-    {"Exception", np_src_17, sizeof(np_src_17) - 1},
-    {"Expect", np_src_18, sizeof(np_src_18) - 1},
-    {"ExpectError", np_src_19, sizeof(np_src_19) - 1},
-    {"FileChooser", np_src_20, sizeof(np_src_20) - 1},
-    {"Frame", np_src_21, sizeof(np_src_21) - 1},
-    {"FrameLocator", np_src_22, sizeof(np_src_22) - 1},
-    {"GenericAssertions", np_src_23, sizeof(np_src_23) - 1},
-    {"Injected", np_src_24, sizeof(np_src_24) - 1},
-    {"JSError", np_src_25, sizeof(np_src_25) - 1},
-    {"JSHandle", np_src_26, sizeof(np_src_26) - 1},
-    {"Keyboard", np_src_27, sizeof(np_src_27) - 1},
-    {"Locator", np_src_28, sizeof(np_src_28) - 1},
-    {"LocatorAssertions", np_src_29, sizeof(np_src_29) - 1},
-    {"Mouse", np_src_30, sizeof(np_src_30) - 1},
-    {"Page", np_src_31, sizeof(np_src_31) - 1},
-    {"PageAssertions", np_src_32, sizeof(np_src_32) - 1},
-    {"Playwright", np_src_33, sizeof(np_src_33) - 1},
-    {"Request", np_src_34, sizeof(np_src_34) - 1},
-    {"Response", np_src_35, sizeof(np_src_35) - 1},
-    {"Route", np_src_36, sizeof(np_src_36) - 1},
-    {"RouteHandler", np_src_37, sizeof(np_src_37) - 1},
-    {"Screenshots", np_src_38, sizeof(np_src_38) - 1},
-    {"Selectors", np_src_39, sizeof(np_src_39) - 1},
-    {"SwooleTransport", np_src_40, sizeof(np_src_40) - 1},
-    {"TimeoutError", np_src_41, sizeof(np_src_41) - 1},
-    {"Touchscreen", np_src_42, sizeof(np_src_42) - 1},
-    {"Transport", np_src_43, sizeof(np_src_43) - 1},
-    {"Util", np_src_44, sizeof(np_src_44) - 1},
-    {"Waiter", np_src_45, sizeof(np_src_45) - 1},
-    {"WebSocket", np_src_46, sizeof(np_src_46) - 1},
-    {"WebSocketRoute", np_src_47, sizeof(np_src_47) - 1},
-    {"Worker", np_src_48, sizeof(np_src_48) - 1}
+    {"Clock", np_src_10, sizeof(np_src_10) - 1},
+    {"Connection", np_src_11, sizeof(np_src_11) - 1},
+    {"ConsoleMessage", np_src_12, sizeof(np_src_12) - 1},
+    {"CookieJar", np_src_13, sizeof(np_src_13) - 1},
+    {"Dialog", np_src_14, sizeof(np_src_14) - 1},
+    {"Download", np_src_15, sizeof(np_src_15) - 1},
+    {"ElementHandle", np_src_16, sizeof(np_src_16) - 1},
+    {"EventEmitter", np_src_17, sizeof(np_src_17) - 1},
+    {"Exception", np_src_18, sizeof(np_src_18) - 1},
+    {"Expect", np_src_19, sizeof(np_src_19) - 1},
+    {"ExpectError", np_src_20, sizeof(np_src_20) - 1},
+    {"FileChooser", np_src_21, sizeof(np_src_21) - 1},
+    {"Frame", np_src_22, sizeof(np_src_22) - 1},
+    {"FrameLocator", np_src_23, sizeof(np_src_23) - 1},
+    {"GenericAssertions", np_src_24, sizeof(np_src_24) - 1},
+    {"Injected", np_src_25, sizeof(np_src_25) - 1},
+    {"JSError", np_src_26, sizeof(np_src_26) - 1},
+    {"JSHandle", np_src_27, sizeof(np_src_27) - 1},
+    {"Keyboard", np_src_28, sizeof(np_src_28) - 1},
+    {"Locator", np_src_29, sizeof(np_src_29) - 1},
+    {"LocatorAssertions", np_src_30, sizeof(np_src_30) - 1},
+    {"Mouse", np_src_31, sizeof(np_src_31) - 1},
+    {"Page", np_src_32, sizeof(np_src_32) - 1},
+    {"PageAssertions", np_src_33, sizeof(np_src_33) - 1},
+    {"Playwright", np_src_34, sizeof(np_src_34) - 1},
+    {"Request", np_src_35, sizeof(np_src_35) - 1},
+    {"Response", np_src_36, sizeof(np_src_36) - 1},
+    {"Route", np_src_37, sizeof(np_src_37) - 1},
+    {"RouteHandler", np_src_38, sizeof(np_src_38) - 1},
+    {"Screenshots", np_src_39, sizeof(np_src_39) - 1},
+    {"Selectors", np_src_40, sizeof(np_src_40) - 1},
+    {"SwooleTransport", np_src_41, sizeof(np_src_41) - 1},
+    {"TimeoutError", np_src_42, sizeof(np_src_42) - 1},
+    {"Touchscreen", np_src_43, sizeof(np_src_43) - 1},
+    {"Transport", np_src_44, sizeof(np_src_44) - 1},
+    {"Util", np_src_45, sizeof(np_src_45) - 1},
+    {"Waiter", np_src_46, sizeof(np_src_46) - 1},
+    {"WebSocket", np_src_47, sizeof(np_src_47) - 1},
+    {"WebSocketRoute", np_src_48, sizeof(np_src_48) - 1},
+    {"Worker", np_src_49, sizeof(np_src_49) - 1}
 };
 
 #endif

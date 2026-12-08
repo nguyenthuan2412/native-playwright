@@ -864,6 +864,45 @@ function suite(): void
         }
     });
 
+
+    check('clock: install, pauseAt, runFor, fastForward, fixed/system time', function () use ($browser) {
+        $c = $browser->newContext(['baseURL' => BASE]);
+        $p = $c->newPage();
+        $t0 = 1706860800000; // 2024-02-02T08:00:00Z
+        $c->clock()->install(['time' => $t0]);
+        $p->goto('/second.html');
+        $now = $p->evaluate('Date.now()');
+        ok($now >= $t0 && $now < $t0 + 10000, "installed time, got $now");
+        $p->clock()->pauseAt($t0 + 3600000);
+        eq($p->evaluate('Date.now()'), $t0 + 3600000);
+        $p->waitForTimeout(100);
+        eq($p->evaluate('Date.now()'), $t0 + 3600000, 'paused');
+        $p->evaluate('() => { window.hits = []; setTimeout(() => hits.push("t5"), 5000); window.iv = setInterval(() => hits.push("i"), 1000); }');
+        $p->clock()->runFor(3000);
+        eq($p->evaluate('hits'), ['i', 'i', 'i']);
+        $p->clock()->runFor('00:02');
+        eq($p->evaluate('hits'), ['i', 'i', 'i', 'i', 't5', 'i']);
+        $p->evaluate('() => { clearInterval(iv); hits = []; setTimeout(() => hits.push("late"), 60000); }');
+        $p->clock()->fastForward('02:00');
+        eq($p->evaluate('hits'), ['late']);
+        eq($p->evaluate('Date.now()'), $t0 + 3600000 + 5000 + 120000);
+        $p->clock()->setSystemTime($t0);
+        eq($p->evaluate('new Date().getTime()'), $t0);
+        $p->goto('/second.html');
+        eq($p->evaluate('Date.now()'), $t0, 'state survives navigation');
+        $p->clock()->resume();
+        $p->waitForTimeout(300);
+        ok($p->evaluate('Date.now()') > $t0, 'time flows after resume');
+        $c->close();
+        $c2 = $browser->newContext();
+        $p2 = $c2->newPage();
+        $c2->clock()->setFixedTime('2030-01-01T00:00:00Z');
+        eq($p2->evaluate('new Date().toISOString()'), '2030-01-01T00:00:00.000Z');
+        $p2->waitForTimeout(50);
+        eq($p2->evaluate('Date.now()'), 1893456000000);
+        $c2->close();
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

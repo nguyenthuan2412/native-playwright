@@ -96,7 +96,10 @@ final class BrowserType
                 $args = array_values(array_filter($args, static fn(string $a): bool => $a !== '--headless'));
             }
             $features = self::DISABLED_FEATURES;
-            if (!($options['siteIsolation'] ?? false)) {
+            if ($options['siteIsolation'] ?? false) {
+                // chrome-headless-shell does not isolate sites unless asked to
+                $args[] = '--site-per-process';
+            } else {
                 // keep cross-origin iframes in-process: fewer processes, simpler frame handling
                 $args[] = '--disable-site-isolation-trials';
                 $features[] = 'IsolateOrigins';

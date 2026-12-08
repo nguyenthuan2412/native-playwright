@@ -43,6 +43,8 @@ final class Page
     private array $childSessions = [];
     /** @var list<string> page-level init scripts (re-applied to iframe sessions) */
     private array $pageInitScripts = [];
+    /** @var array<string, string> session => identifier of the clock init script */
+    private array $clockScriptIds = [];
     private bool $closed = false;
     private bool $fetchEnabled = false;
     private bool $fileChooserIntercepted = false;
@@ -276,10 +278,18 @@ final class Page
             $calls[] = ['Fetch.enable', $this->fetchParams()];
             $this->fetchEnabled = true;
         }
+        $clockIndex = -1;
+        if ($ctx->clockScript() !== '') {
+            $clockIndex = count($calls);
+            $calls[] = ['Page.addScriptToEvaluateOnNewDocument', ['source' => $ctx->clockScript()]];
+        }
         // child targets: dedicated workers, and out-of-process iframes when site isolation is on
         $calls[] = ['Target.setAutoAttach', ['autoAttach' => true, 'waitForDebuggerOnStart' => true, 'flatten' => true]];
         $calls[] = ['Runtime.runIfWaitingForDebugger'];
         $res = $this->t->callMany($calls, $sid, true);
+        if ($clockIndex >= 0) {
+            $this->clockScriptIds[$sid] = (string)($res[$clockIndex]['identifier'] ?? '');
+        }
         $this->loadFrameTree((array)($res[1]['frameTree'] ?? []), '', $child ? $sid : '');
     }
 
@@ -1060,6 +1070,28 @@ final class Page
         }
         $route = $this->wsRouted[$key] ?? null;
         $route?->dispatch($m);
+    }
+
+    /** Fake time (shared with the context): see Clock. */
+    public function clock(): Clock
+    {
+        return $this->context->clock();
+    }
+
+    /** @internal */
+    public function setClockScript(string $src): void
+    {
+        foreach (array_merge([$this->sessionId], array_keys($this->childSessions)) as $sid) {
+            $sid = (string)$sid;
+            try {
+                if (($this->clockScriptIds[$sid] ?? '') !== '') {
+                    $this->sendOn($sid, 'Page.removeScriptToEvaluateOnNewDocument', ['identifier' => $this->clockScriptIds[$sid]]);
+                }
+                $r = $this->sendOn($sid, 'Page.addScriptToEvaluateOnNewDocument', ['source' => $src]);
+                $this->clockScriptIds[$sid] = (string)($r['identifier'] ?? '');
+            } catch (Exception $e) {
+            }
+        }
     }
 
     /** Up to 200 most recent console messages. */
