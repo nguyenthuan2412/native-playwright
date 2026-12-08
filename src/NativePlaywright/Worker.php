@@ -22,6 +22,11 @@ final class Worker
     public function initialize(): void
     {
         $this->t->callMany([['Runtime.enable'], ['Runtime.runIfWaitingForDebugger']], $this->sessionId, true);
+        // the worker thread handles this after its top-level script task: once it returns, the script has run
+        try {
+            $this->t->call('Runtime.evaluate', ['expression' => '0'], $this->sessionId, $this->timeout);
+        } catch (Exception $e) {
+        }
     }
 
     /** @internal */

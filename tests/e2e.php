@@ -667,9 +667,12 @@ function suite(): void
         $env = getenv();
         $env['TZ'] = 'Asia/Tokyo';
         $b = Playwright::chromium()->launch(['env' => $env]);
-        $p = $b->newPage();
-        eq($p->evaluate('new Date(2020, 0, 1).getTimezoneOffset()'), -540);
-        $b->close();
+        try {
+            $p = $b->newPage();
+            eq($p->evaluate('new Date(2020, 0, 1).getTimezoneOffset()'), -540);
+        } finally {
+            $b->close();
+        }
     });
 
     check('page: locator handlers, logs, headersArray, describe', function () use ($browser) {
@@ -837,11 +840,13 @@ function suite(): void
 
 
     check('site isolation: out-of-process iframes', function () {
-        $b = Playwright::chromium()->launch(['siteIsolation' => true]);
+        // a different site that always resolves to IPv4 127.0.0.1
+        $b = Playwright::chromium()->launch(['siteIsolation' => true, 'args' => ['--host-resolver-rules=MAP oopif.test 127.0.0.1']]);
+        try {
         $p = $b->newPage();
         $p->route('**/oopif-api.json', fn(Route $r) => $r->fulfill(['json' => ['mocked' => 'yes']]));
         $p->goto(BASE . '/second.html');
-        $p->evaluate('() => new Promise(r => { const f = document.createElement("iframe"); f.id = "oop"; f.src = "http://localhost:8002/frame.html"; f.onload = r; document.body.prepend(f); })');
+        $p->evaluate('() => new Promise(r => { const f = document.createElement("iframe"); f.id = "oop"; f.src = "http://oopif.test:8002/frame.html"; f.onload = r; document.body.prepend(f); })');
         $types = array_column($b->newBrowserCDPSession()->send('Target.getTargets')['targetInfos'], 'type');
         ok(in_array('iframe', $types, true), 'iframe should be out-of-process: ' . json_encode($types));
         $fl = $p->frameLocator('#oop');
@@ -849,12 +854,14 @@ function suite(): void
         eq($fl->getByPlaceholder('in frame')->inputValue(), 'oop text');
         $fl->getByRole('button')->click();
         expect($fl->getByRole('button'))->toHaveText('frame clicked');
-        $frame = $p->frame(['url' => '/localhost:8002/']);
+        $frame = $p->frame(['url' => '/oopif\.test:8002/']);
         ok($frame !== null, 'frame() finds the OOPIF');
-        eq($frame->evaluate('location.host'), 'localhost:8002');
+        eq($frame->evaluate('location.host'), 'oopif.test:8002');
         eq($frame->evaluate('async () => (await fetch("/oopif-api.json")).json()'), ['mocked' => 'yes']);
         ok($fl->getByRole('button')->boundingBox()['y'] > 0);
-        $b->close();
+        } finally {
+            $b->close();
+        }
     });
 
     check('CDP session', function () use ($page) {
