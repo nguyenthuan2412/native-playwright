@@ -1061,21 +1061,24 @@ function suite(): void
             $api = Playwright::request()->newContext(['baseURL' => BASE]);
             $wg = new Swoole\Coroutine\WaitGroup();
             $bodies = [];
-            $t0 = microtime(true);
+            $starts = [];
+            $ends = [];
             for ($i = 0; $i < 5; $i++) {
                 $wg->add();
-                go(function () use ($api, $wg, &$bodies) {
+                go(function () use ($api, $wg, &$bodies, &$starts, &$ends) {
                     try {
+                        $starts[] = microtime(true);
                         $bodies[] = $api->get('/api/slow.php')->text();
+                        $ends[] = microtime(true);
                     } finally {
                         $wg->done();
                     }
                 });
             }
             $wg->wait(10);
-            $elapsed = microtime(true) - $t0;
             eq($bodies, array_fill(0, 5, 'slow ok'));
-            ok($elapsed < 1.2, sprintf('5 x 300ms requests took %.2fs (should overlap)', $elapsed));
+            // a blocking client would start request N+1 only after request N finished
+            ok(max($starts) < min($ends), sprintf('requests must overlap: last start %.3f, first end %.3f', max($starts), min($ends)));
             $flag = false;
             go(function () use (&$flag) { Swoole\Coroutine::sleep(0.2); $flag = true; });
             Expect::poll(function () use (&$flag) { return $flag; }, ['timeout' => 2000])->toBe(true);
