@@ -24,7 +24,7 @@ final class Browser
     private ?Waiter $tracingDone = null;
     private string $tracingPath = '';
 
-    public function __construct(private Transport $t, private Connection $conn, private array $launchOptions)
+    public function __construct(private Transport $t, private CdpConnection $conn, private array $launchOptions)
     {
         $self = $this;
         $t->on('', static function (string $method, array $params) use ($self): void {
@@ -82,7 +82,7 @@ final class Browser
         return $this->t->call($method, $params, '', 30.0);
     }
 
-    public function connection(): Connection
+    public function connection(): CdpConnection
     {
         return $this->conn;
     }
@@ -141,6 +141,17 @@ final class Browser
         $page = $ctx->newPage();
         $ctx->setOwner($page);
         return $page;
+    }
+
+    /** @internal after connectOverCDP: wait until the pages that already existed are attached */
+    public function waitForExistingPages(float $timeout): void
+    {
+        $infos = (array)($this->send('Target.getTargets')['targetInfos'] ?? []);
+        $want = count(array_filter($infos, static fn(array $i): bool => ($i['type'] ?? '') === 'page'));
+        $deadline = microtime(true) + $timeout;
+        while (count($this->pages) < $want && microtime(true) < $deadline) {
+            $this->t->sleep(0.02);
+        }
     }
 
     public function useDefaultContext(array $options): BrowserContext

@@ -20,7 +20,7 @@ abstract class Transport
     /** @var array<int, \Closure> */
     protected array $closeListeners = [];
 
-    public function __construct(protected Connection $conn)
+    public function __construct(protected CdpConnection $conn)
     {
     }
 
@@ -36,7 +36,7 @@ abstract class Transport
 
     abstract public function close(): void;
 
-    public function connection(): Connection
+    public function connection(): CdpConnection
     {
         return $this->conn;
     }

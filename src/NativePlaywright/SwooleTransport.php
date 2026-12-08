@@ -16,7 +16,7 @@ final class SwooleTransport extends Transport
     private ?Channel $done = null;
     private bool $closing = false;
 
-    public function __construct(Connection $conn)
+    public function __construct(CdpConnection $conn)
     {
         parent::__construct($conn);
         $this->done = new Channel(1);
@@ -88,10 +88,7 @@ final class SwooleTransport extends Transport
         }
         $this->closing = true;
         if (!$this->closed) {
-            try {
-                $this->conn->send('Browser.close');
-            } catch (Exception $e) {
-            }
+            $this->conn->shutdown();
             // Let the reader see EOF first: never close an fd the reactor still watches.
             $this->done?->pop(5.0);
         }

@@ -27,7 +27,7 @@ abstract class Assertions
     /** Called between retries (sleeps through the browser transport when there is one). */
     protected function sleep(float $ms): void
     {
-        usleep((int)($ms * 1000));
+        Util::sleep($ms / 1000);
     }
 
     /**

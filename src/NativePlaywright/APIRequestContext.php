@@ -205,6 +205,9 @@ final class APIRequestContext
         if ($cookies !== []) {
             $headers['cookie'] = implode('; ', array_map(static fn(array $c): string => $c['name'] . '=' . $c['value'], $cookies));
         }
+        if (Util::inCoroutine() && class_exists('Swoole\\Coroutine\\Http\\Client')) {
+            return $this->sendSwoole($method, $url, $headers, $body, $timeout, $ignoreTls);
+        }
         $headers['connection'] = 'close';
         if ($body !== '') {
             $headers['content-length'] = (string)strlen($body);
@@ -270,6 +273,67 @@ final class APIRequestContext
             }
         }
         return [$status, $statusText, $out, $data];
+    }
+
+    /** Inside a coroutine: Swoole's coroutine HTTP client (never blocks the worker, with or without runtime hooks). */
+    private function sendSwoole(string $method, string $url, array $headers, string $body, float $timeout, bool $ignoreTls): array
+    {
+        $u = parse_url($url);
+        if (!is_array($u) || !isset($u['host'])) {
+            throw new Exception("apiRequestContext.fetch: invalid URL $url");
+        }
+        $ssl = ($u['scheme'] ?? 'http') === 'https';
+        $port = (int)($u['port'] ?? ($ssl ? 443 : 80));
+        $client = new \Swoole\Coroutine\Http\Client((string)$u['host'], $port, $ssl);
+        $set = ['timeout' => $timeout > 0 ? $timeout : -1, 'keep_alive' => false, 'ssl_verify_peer' => !$ignoreTls, 'ssl_allow_self_signed' => $ignoreTls];
+        if ($ssl) {
+            $set['ssl_host_name'] = (string)$u['host'];
+        }
+        $proxy = $this->options['proxy'] ?? null;
+        if (is_array($proxy) && isset($proxy['server'])) {
+            $pp = parse_url(str_contains((string)$proxy['server'], '://') ? (string)$proxy['server'] : 'http://' . $proxy['server']);
+            $set['http_proxy_host'] = (string)($pp['host'] ?? '');
+            $set['http_proxy_port'] = (int)($pp['port'] ?? 80);
+            if (isset($proxy['username'])) {
+                $set['http_proxy_user'] = (string)$proxy['username'];
+                $set['http_proxy_password'] = (string)($proxy['password'] ?? '');
+            }
+        }
+        $client->set($set);
+        $client->setMethod($method);
+        $client->setHeaders($headers);
+        if ($body !== '') {
+            $client->setData($body);
+        }
+        $path = ($u['path'] ?? '/') . (isset($u['query']) ? '?' . $u['query'] : '');
+        $ok = $client->execute($path);
+        if ($ok === false || $client->statusCode < 0) {
+            $msg = (string)$client->errMsg;
+            $client->close();
+            throw new Exception("apiRequestContext.fetch: $msg ($url)");
+        }
+        $out = [];
+        foreach ((array)$client->headers as $k => $v) {
+            if (strtolower((string)$k) === 'set-cookie') {
+                continue;
+            }
+            $out[] = ['name' => (string)$k, 'value' => (string)$v];
+        }
+        foreach ((array)($client->set_cookie_headers ?? []) as $c) {
+            $out[] = ['name' => 'set-cookie', 'value' => (string)$c];
+        }
+        $status = (int)$client->statusCode;
+        $data = (string)$client->body;
+        $client->close();
+        return [$status, self::reason($status), $out, $data];
+    }
+
+    private static function reason(int $s): string
+    {
+        return [200 => 'OK', 201 => 'Created', 204 => 'No Content', 301 => 'Moved Permanently', 302 => 'Found', 303 => 'See Other',
+            304 => 'Not Modified', 307 => 'Temporary Redirect', 308 => 'Permanent Redirect', 400 => 'Bad Request', 401 => 'Unauthorized',
+            403 => 'Forbidden', 404 => 'Not Found', 405 => 'Method Not Allowed', 409 => 'Conflict', 422 => 'Unprocessable Entity',
+            429 => 'Too Many Requests', 500 => 'Internal Server Error', 502 => 'Bad Gateway', 503 => 'Service Unavailable', 504 => 'Gateway Timeout'][$s] ?? '';
     }
 
     private function cookiesFor(string $url): array

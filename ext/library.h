@@ -231,6 +231,9 @@ static const char np_src_1[] =
     "        if ($cookies !== []) {\n"
     "            $headers['cookie'] = implode('; ', array_map(static fn(array $c): string => $c['name'] . '=' . $c['value'], $cookies));\n"
     "        }\n"
+    "        if (Util::inCoroutine() && class_exists('Swoole\\\\Coroutine\\\\Http\\\\Client')) {\n"
+    "            return $this->sendSwoole($method, $url, $headers, $body, $timeout, $ignoreTls);\n"
+    "        }\n"
     "        $headers['connection'] = 'close';\n"
     "        if ($body !== '') {\n"
     "            $headers['content-length'] = (string)strlen($body);\n"
@@ -296,6 +299,67 @@ static const char np_src_1[] =
     "            }\n"
     "        }\n"
     "        return [$status, $statusText, $out, $data];\n"
+    "    }\n"
+    "\n"
+    "    /** Inside a coroutine: Swoole's coroutine HTTP client (never blocks the worker, with or without runtime hooks). */\n"
+    "    private function sendSwoole(string $method, string $url, array $headers, string $body, float $timeout, bool $ignoreTls): array\n"
+    "    {\n"
+    "        $u = parse_url($url);\n"
+    "        if (!is_array($u) || !isset($u['host'])) {\n"
+    "            throw new Exception(\"apiRequestContext.fetch: invalid URL $url\");\n"
+    "        }\n"
+    "        $ssl = ($u['scheme'] \077\077 'http') === 'https';\n"
+    "        $port = (int)($u['port'] \077\077 ($ssl \077 443 : 80));\n"
+    "        $client = new \\Swoole\\Coroutine\\Http\\Client((string)$u['host'], $port, $ssl);\n"
+    "        $set = ['timeout' => $timeout > 0 \077 $timeout : -1, 'keep_alive' => false, 'ssl_verify_peer' => !$ignoreTls, 'ssl_allow_self_signed' => $ignoreTls];\n"
+    "        if ($ssl) {\n"
+    "            $set['ssl_host_name'] = (string)$u['host'];\n"
+    "        }\n"
+    "        $proxy = $this->options['proxy'] \077\077 null;\n"
+    "        if (is_array($proxy) && isset($proxy['server'])) {\n"
+    "            $pp = parse_url(str_contains((string)$proxy['server'], '://') \077 (string)$proxy['server'] : 'http://' . $proxy['server']);\n"
+    "            $set['http_proxy_host'] = (string)($pp['host'] \077\077 '');\n"
+    "            $set['http_proxy_port'] = (int)($pp['port'] \077\077 80);\n"
+    "            if (isset($proxy['username'])) {\n"
+    "                $set['http_proxy_user'] = (string)$proxy['username'];\n"
+    "                $set['http_proxy_password'] = (string)($proxy['password'] \077\077 '');\n"
+    "            }\n"
+    "        }\n"
+    "        $client->set($set);\n"
+    "        $client->setMethod($method);\n"
+    "        $client->setHeaders($headers);\n"
+    "        if ($body !== '') {\n"
+    "            $client->setData($body);\n"
+    "        }\n"
+    "        $path = ($u['path'] \077\077 '/') . (isset($u['query']) \077 '\077' . $u['query'] : '');\n"
+    "        $ok = $client->execute($path);\n"
+    "        if ($ok === false || $client->statusCode < 0) {\n"
+    "            $msg = (string)$client->errMsg;\n"
+    "            $client->close();\n"
+    "            throw new Exception(\"apiRequestContext.fetch: $msg ($url)\");\n"
+    "        }\n"
+    "        $out = [];\n"
+    "        foreach ((array)$client->headers as $k => $v) {\n"
+    "            if (strtolower((string)$k) === 'set-cookie') {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $out[] = ['name' => (string)$k, 'value' => (string)$v];\n"
+    "        }\n"
+    "        foreach ((array)($client->set_cookie_headers \077\077 []) as $c) {\n"
+    "            $out[] = ['name' => 'set-cookie', 'value' => (string)$c];\n"
+    "        }\n"
+    "        $status = (int)$client->statusCode;\n"
+    "        $data = (string)$client->body;\n"
+    "        $client->close();\n"
+    "        return [$status, self::reason($status), $out, $data];\n"
+    "    }\n"
+    "\n"
+    "    private static function reason(int $s): string\n"
+    "    {\n"
+    "        return [200 => 'OK', 201 => 'Created', 204 => 'No Content', 301 => 'Moved Permanently', 302 => 'Found', 303 => 'See Other',\n"
+    "            304 => 'Not Modified', 307 => 'Temporary Redirect', 308 => 'Permanent Redirect', 400 => 'Bad Request', 401 => 'Unauthorized',\n"
+    "            403 => 'Forbidden', 404 => 'Not Found', 405 => 'Method Not Allowed', 409 => 'Conflict', 422 => 'Unprocessable Entity',\n"
+    "            429 => 'Too Many Requests', 500 => 'Internal Server Error', 502 => 'Bad Gateway', 503 => 'Service Unavailable', 504 => 'Gateway Timeout'][$s] \077\077 '';\n"
     "    }\n"
     "\n"
     "    private function cookiesFor(string $url): array\n"
@@ -646,7 +710,7 @@ static const char np_src_5[] =
     "    /** Called between retries (sleeps through the browser transport when there is one). */\n"
     "    protected function sleep(float $ms): void\n"
     "    {\n"
-    "        usleep((int)($ms * 1000));\n"
+    "        Util::sleep($ms / 1000);\n"
     "    }\n"
     "\n"
     "    /**\n"
@@ -809,7 +873,7 @@ static const char np_src_7[] =
     "    private \077Waiter $tracingDone = null;\n"
     "    private string $tracingPath = '';\n"
     "\n"
-    "    public function __construct(private Transport $t, private Connection $conn, private array $launchOptions)\n"
+    "    public function __construct(private Transport $t, private CdpConnection $conn, private array $launchOptions)\n"
     "    {\n"
     "        $self = $this;\n"
     "        $t->on('', static function (string $method, array $params) use ($self): void {\n"
@@ -867,7 +931,7 @@ static const char np_src_7[] =
     "        return $this->t->call($method, $params, '', 30.0);\n"
     "    }\n"
     "\n"
-    "    public function connection(): Connection\n"
+    "    public function connection(): CdpConnection\n"
     "    {\n"
     "        return $this->conn;\n"
     "    }\n"
@@ -926,6 +990,17 @@ static const char np_src_7[] =
     "        $page = $ctx->newPage();\n"
     "        $ctx->setOwner($page);\n"
     "        return $page;\n"
+    "    }\n"
+    "\n"
+    "    /** @internal after connectOverCDP: wait until the pages that already existed are attached */\n"
+    "    public function waitForExistingPages(float $timeout): void\n"
+    "    {\n"
+    "        $infos = (array)($this->send('Target.getTargets')['targetInfos'] \077\077 []);\n"
+    "        $want = count(array_filter($infos, static fn(array $i): bool => ($i['type'] \077\077 '') === 'page'));\n"
+    "        $deadline = microtime(true) + $timeout;\n"
+    "        while (count($this->pages) < $want && microtime(true) < $deadline) {\n"
+    "            $this->t->sleep(0.02);\n"
+    "        }\n"
     "    }\n"
     "\n"
     "    public function useDefaultContext(array $options): BrowserContext\n"
@@ -2053,6 +2128,92 @@ static const char np_src_9[] =
     "        return $browser;\n"
     "    }\n"
     "\n"
+    "    /**\n"
+    "     * Attach to a running Chromium started with --remote-debugging-port (or any CDP endpoint).\n"
+    "     * $endpointURL: http(s)://host:port (resolved via /json/version) or the ws(s):// browser endpoint.\n"
+    "     * options: headers (handshake headers), timeout (ms), slowMo, swoole\n"
+    "     * Existing pages show up in contexts()[0]; close() disconnects and disposes only the contexts created here.\n"
+    "     */\n"
+    "    public function connectOverCDP(string $endpointURL, array $options = []): Browser\n"
+    "    {\n"
+    "        $timeout = (float)($options['timeout'] \077\077 30000) / 1000;\n"
+    "        $headers = (array)($options['headers'] \077\077 []);\n"
+    "        $ws = $endpointURL;\n"
+    "        if (preg_match('#^https\077://#i', $endpointURL) === 1) {\n"
+    "            $ws = (string)(self::cdpVersion($endpointURL, $headers, $timeout)['webSocketDebuggerUrl'] \077\077 '');\n"
+    "            if ($ws === '') {\n"
+    "                throw new Exception(\"browserType.connectOverCDP: no webSocketDebuggerUrl at $endpointURL/json/version\");\n"
+    "            }\n"
+    "        }\n"
+    "        $conn = new WebSocketConnection($ws, $headers, $timeout);\n"
+    "        $swoole = $options['swoole'] \077\077 (extension_loaded('swoole') && \\Swoole\\Coroutine::getCid() > 0);\n"
+    "        $t = $swoole \077 new SwooleTransport($conn) : new BlockingTransport($conn);\n"
+    "        $browser = new Browser($t, $conn, $options + ['_connected' => true]);\n"
+    "        try {\n"
+    "            $browser->useDefaultContext([]);\n"
+    "            $browser->initialize($timeout);\n"
+    "            $browser->waitForExistingPages($timeout);\n"
+    "        } catch (\\Throwable $e) {\n"
+    "            $t->close();\n"
+    "            throw new Exception('browserType.connectOverCDP: ' . $e->getMessage(), 0, $e);\n"
+    "        }\n"
+    "        return $browser;\n"
+    "    }\n"
+    "\n"
+    "    /**\n"
+    "     * GET <endpoint>/json/version of a Chromium started with --remote-debugging-port.\n"
+    "     * (The DevTools HTTP server keeps connections alive, so read exactly Content-Length bytes.)\n"
+    "     */\n"
+    "    public static function cdpVersion(string $endpointURL, array $headers = [], float $timeout = 30.0): array\n"
+    "    {\n"
+    "        $u = parse_url(rtrim($endpointURL, '/') . '/json/version');\n"
+    "        if (!is_array($u) || !isset($u['host'])) {\n"
+    "            throw new Exception(\"Invalid endpoint: $endpointURL\");\n"
+    "        }\n"
+    "        $tls = ($u['scheme'] \077\077 'http') === 'https';\n"
+    "        $port = (int)($u['port'] \077\077 ($tls \077 443 : 80));\n"
+    "        $sock = @stream_socket_client(($tls \077 'ssl' : 'tcp') . \"://{$u['host']}:$port\", $errno, $errstr, $timeout);\n"
+    "        if ($sock === false) {\n"
+    "            throw new Exception(\"Cannot connect to $endpointURL: $errstr\");\n"
+    "        }\n"
+    "        stream_set_timeout($sock, (int)ceil($timeout));\n"
+    "        $req = \"GET {$u['path']} HTTP/1.1\\r\\nHost: {$u['host']}:$port\\r\\nConnection: close\\r\\n\";\n"
+    "        foreach ($headers as $k => $v) {\n"
+    "            $req .= \"$k: $v\\r\\n\";\n"
+    "        }\n"
+    "        fwrite($sock, $req . \"\\r\\n\");\n"
+    "        $head = '';\n"
+    "        while (!str_contains($head, \"\\r\\n\\r\\n\") && !feof($sock)) {\n"
+    "            $line = fgets($sock);\n"
+    "            if ($line === false) {\n"
+    "                break;\n"
+    "            }\n"
+    "            $head .= $line;\n"
+    "        }\n"
+    "        $len = preg_match('/content-length:\\s*(\\d+)/i', $head, $m) === 1 \077 (int)$m[1] : -1;\n"
+    "        $body = '';\n"
+    "        while (!feof($sock) && ($len < 0 || strlen($body) < $len)) {\n"
+    "            $chunk = fread($sock, $len < 0 \077 8192 : $len - strlen($body));\n"
+    "            if ($chunk === false || $chunk === '') {\n"
+    "                break;\n"
+    "            }\n"
+    "            $body .= $chunk;\n"
+    "        }\n"
+    "        fclose($sock);\n"
+    "        $v = json_decode($body, true);\n"
+    "        if (!is_array($v)) {\n"
+    "            throw new Exception(\"Unexpected response from $endpointURL/json/version\");\n"
+    "        }\n"
+    "        return $v;\n"
+    "    }\n"
+    "\n"
+    "    /** Playwright's own server protocol is not CDP: use connectOverCDP() with a Chromium started with --remote-debugging-port. */\n"
+    "    public function connect(string $wsEndpoint, array $options = []): Browser\n"
+    "    {\n"
+    "        throw new Exception('browserType.connect() talks to a Playwright server, which speaks Playwright\\'s own protocol. '\n"
+    "            . 'Start Chromium with --remote-debugging-port and use connectOverCDP() instead.');\n"
+    "    }\n"
+    "\n"
     "    /** Launch with a persistent profile; returns its (default) context. Options = launch + context options. */\n"
     "    public function launchPersistentContext(string $userDataDir, array $options = []): BrowserContext\n"
     "    {\n"
@@ -2108,6 +2269,33 @@ static const char np_src_10[] =
     "\n";
 
 static const char np_src_11[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** A CDP message channel: the browser pipe (Connection) or a WebSocket (WebSocketConnection, connectOverCDP). */\n"
+    "interface CdpConnection\n"
+    "{\n"
+    "    public function send(string $method, array $params = [], string $sessionId = ''): int;\n"
+    "\n"
+    "    /** Decoded messages available now (waiting up to $timeout seconds); null once the channel is closed. */\n"
+    "    public function read(float $timeout = 0.0): \077array;\n"
+    "\n"
+    "    /** Something Swoole\\Coroutine\\System::waitEvent() accepts (fd int or stream). */\n"
+    "    public function fd(): mixed;\n"
+    "\n"
+    "    /** Browser process id, 0 when not launched by us. */\n"
+    "    public function pid(): int;\n"
+    "\n"
+    "    /** Ask the other side to finish: Browser.close for a launched browser, a WebSocket close frame otherwise. */\n"
+    "    public function shutdown(): void;\n"
+    "\n"
+    "    public function isClosed(): bool;\n"
+    "\n"
+    "    public function close(bool $graceful = true): void;\n"
+    "}\n"
+    "\n";
+
+static const char np_src_12[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2300,14 +2488,14 @@ static const char np_src_11[] =
     "}\n"
     "\n";
 
-static const char np_src_12[] =
+static const char np_src_13[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
     "use NativePlaywright\\Native\\Pipe;\n"
     "\n"
     "/** One Chrome process + its CDP pipe. Raw frames come from the native Pipe class (ext/pipe.c). */\n"
-    "final class Connection\n"
+    "final class Connection implements CdpConnection\n"
     "{\n"
     "    private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;\n"
     "\n"
@@ -2361,7 +2549,15 @@ static const char np_src_12[] =
     "        return $out;\n"
     "    }\n"
     "\n"
-    "    public function fd(): int\n"
+    "    public function shutdown(): void\n"
+    "    {\n"
+    "        try {\n"
+    "            $this->send('Browser.close');\n"
+    "        } catch (Exception $e) {\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    public function fd(): mixed\n"
     "    {\n"
     "        return $this->pipe->fd();\n"
     "    }\n"
@@ -2387,7 +2583,7 @@ static const char np_src_12[] =
     "}\n"
     "\n";
 
-static const char np_src_13[] =
+static const char np_src_14[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2432,7 +2628,7 @@ static const char np_src_13[] =
     "}\n"
     "\n";
 
-static const char np_src_14[] =
+static const char np_src_15[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2557,7 +2753,7 @@ static const char np_src_14[] =
     "}\n"
     "\n";
 
-static const char np_src_15[] =
+static const char np_src_16[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2710,7 +2906,7 @@ static const char np_src_15[] =
     "}\n"
     "\n";
 
-static const char np_src_16[] =
+static const char np_src_17[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2773,7 +2969,7 @@ static const char np_src_16[] =
     "}\n"
     "\n";
 
-static const char np_src_17[] =
+static const char np_src_18[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -2872,7 +3068,7 @@ static const char np_src_17[] =
     "}\n"
     "\n";
 
-static const char np_src_18[] =
+static const char np_src_19[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3027,7 +3223,7 @@ static const char np_src_18[] =
     "}\n"
     "\n";
 
-static const char np_src_19[] =
+static const char np_src_20[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3137,7 +3333,7 @@ static const char np_src_19[] =
     "}\n"
     "\n";
 
-static const char np_src_20[] =
+static const char np_src_21[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3146,7 +3342,7 @@ static const char np_src_20[] =
     "}\n"
     "\n";
 
-static const char np_src_21[] =
+static const char np_src_22[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3291,7 +3487,7 @@ static const char np_src_21[] =
     "}\n"
     "\n";
 
-static const char np_src_22[] =
+static const char np_src_23[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3301,7 +3497,7 @@ static const char np_src_22[] =
     "}\n"
     "\n";
 
-static const char np_src_23[] =
+static const char np_src_24[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -3330,7 +3526,7 @@ static const char np_src_23[] =
     "}\n"
     "\n";
 
-static const char np_src_24[] =
+static const char np_src_25[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4060,7 +4256,7 @@ static const char np_src_24[] =
     "}\n"
     "\n";
 
-static const char np_src_25[] =
+static const char np_src_26[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4143,7 +4339,7 @@ static const char np_src_25[] =
     "}\n"
     "\n";
 
-static const char np_src_26[] =
+static const char np_src_27[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4193,7 +4389,7 @@ static const char np_src_26[] =
     "            if ($left <= 0) {\n"
     "                break;\n"
     "            }\n"
-    "            usleep((int)(min((float)$intervals[min($i, count($intervals) - 1)], $left) * 1000));\n"
+    "            Util::sleep(min((float)$intervals[min($i, count($intervals) - 1)], $left) / 1000);\n"
     "            $i++;\n"
     "        }\n"
     "        $this->failWith($matcher, $expected, $value, $timeout, false);\n"
@@ -4404,7 +4600,7 @@ static const char np_src_26[] =
     "}\n"
     "\n";
 
-static const char np_src_27[] =
+static const char np_src_28[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -4677,7 +4873,7 @@ static const char np_src_27[] =
     "}\n"
     "\n";
 
-static const char np_src_28[] =
+static const char np_src_29[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5399,7 +5595,7 @@ static const char np_src_28[] =
     "}\n"
     "\n";
 
-static const char np_src_29[] =
+static const char np_src_30[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5432,7 +5628,7 @@ static const char np_src_29[] =
     "}\n"
     "\n";
 
-static const char np_src_30[] =
+static const char np_src_31[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5547,7 +5743,7 @@ static const char np_src_30[] =
     "}\n"
     "\n";
 
-static const char np_src_31[] =
+static const char np_src_32[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -5772,7 +5968,7 @@ static const char np_src_31[] =
     "}\n"
     "\n";
 
-static const char np_src_32[] =
+static const char np_src_33[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6647,7 +6843,7 @@ static const char np_src_32[] =
     "}\n"
     "\n";
 
-static const char np_src_33[] =
+static const char np_src_34[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6873,7 +7069,7 @@ static const char np_src_33[] =
     "}\n"
     "\n";
 
-static const char np_src_34[] =
+static const char np_src_35[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -6982,7 +7178,7 @@ static const char np_src_34[] =
     "}\n"
     "\n";
 
-static const char np_src_35[] =
+static const char np_src_36[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8883,7 +9079,7 @@ static const char np_src_35[] =
     "}\n"
     "\n";
 
-static const char np_src_36[] =
+static const char np_src_37[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -8956,7 +9152,7 @@ static const char np_src_36[] =
     "}\n"
     "\n";
 
-static const char np_src_37[] =
+static const char np_src_38[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9005,7 +9201,7 @@ static const char np_src_37[] =
     "}\n"
     "\n";
 
-static const char np_src_38[] =
+static const char np_src_39[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9174,7 +9370,7 @@ static const char np_src_38[] =
     "}\n"
     "\n";
 
-static const char np_src_39[] =
+static const char np_src_40[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9314,7 +9510,7 @@ static const char np_src_39[] =
     "}\n"
     "\n";
 
-static const char np_src_40[] =
+static const char np_src_41[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9462,7 +9658,7 @@ static const char np_src_40[] =
     "}\n"
     "\n";
 
-static const char np_src_41[] =
+static const char np_src_42[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9486,7 +9682,7 @@ static const char np_src_41[] =
     "}\n"
     "\n";
 
-static const char np_src_42[] =
+static const char np_src_43[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9702,7 +9898,7 @@ static const char np_src_42[] =
     "}\n"
     "\n";
 
-static const char np_src_43[] =
+static const char np_src_44[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9765,7 +9961,7 @@ static const char np_src_43[] =
     "}\n"
     "\n";
 
-static const char np_src_44[] =
+static const char np_src_45[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9784,7 +9980,7 @@ static const char np_src_44[] =
     "    private \077Channel $done = null;\n"
     "    private bool $closing = false;\n"
     "\n"
-    "    public function __construct(Connection $conn)\n"
+    "    public function __construct(CdpConnection $conn)\n"
     "    {\n"
     "        parent::__construct($conn);\n"
     "        $this->done = new Channel(1);\n"
@@ -9856,10 +10052,7 @@ static const char np_src_44[] =
     "        }\n"
     "        $this->closing = true;\n"
     "        if (!$this->closed) {\n"
-    "            try {\n"
-    "                $this->conn->send('Browser.close');\n"
-    "            } catch (Exception $e) {\n"
-    "            }\n"
+    "            $this->conn->shutdown();\n"
     "            // Let the reader see EOF first: never close an fd the reactor still watches.\n"
     "            $this->done\077->pop(5.0);\n"
     "        }\n"
@@ -9870,7 +10063,7 @@ static const char np_src_44[] =
     "}\n"
     "\n";
 
-static const char np_src_45[] =
+static const char np_src_46[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9879,7 +10072,7 @@ static const char np_src_45[] =
     "}\n"
     "\n";
 
-static const char np_src_46[] =
+static const char np_src_47[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9900,7 +10093,7 @@ static const char np_src_46[] =
     "}\n"
     "\n";
 
-static const char np_src_47[] =
+static const char np_src_48[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -9923,7 +10116,7 @@ static const char np_src_47[] =
     "    /** @var array<int, \\Closure> */\n"
     "    protected array $closeListeners = [];\n"
     "\n"
-    "    public function __construct(protected Connection $conn)\n"
+    "    public function __construct(protected CdpConnection $conn)\n"
     "    {\n"
     "    }\n"
     "\n"
@@ -9939,7 +10132,7 @@ static const char np_src_47[] =
     "\n"
     "    abstract public function close(): void;\n"
     "\n"
-    "    public function connection(): Connection\n"
+    "    public function connection(): CdpConnection\n"
     "    {\n"
     "        return $this->conn;\n"
     "    }\n"
@@ -10087,7 +10280,7 @@ static const char np_src_47[] =
     "}\n"
     "\n";
 
-static const char np_src_48[] =
+static const char np_src_49[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10245,6 +10438,25 @@ static const char np_src_48[] =
     "        return ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];\n"
     "    }\n"
     "\n"
+    "    /** True inside a Swoole coroutine. */\n"
+    "    public static function inCoroutine(): bool\n"
+    "    {\n"
+    "        return extension_loaded('swoole') && \\Swoole\\Coroutine::getCid() > 0;\n"
+    "    }\n"
+    "\n"
+    "    /** Sleep without blocking other coroutines. */\n"
+    "    public static function sleep(float $seconds): void\n"
+    "    {\n"
+    "        if ($seconds <= 0) {\n"
+    "            return;\n"
+    "        }\n"
+    "        if (self::inCoroutine()) {\n"
+    "            \\Swoole\\Coroutine::sleep($seconds);\n"
+    "        } else {\n"
+    "            usleep((int)($seconds * 1e6));\n"
+    "        }\n"
+    "    }\n"
+    "\n"
     "    /** CDP RemoteObject (returnByValue) -> PHP value */\n"
     "    public static function remoteValue(array $ro): mixed\n"
     "    {\n"
@@ -10335,7 +10547,7 @@ static const char np_src_48[] =
     "}\n"
     "\n";
 
-static const char np_src_49[] =
+static const char np_src_50[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10378,7 +10590,7 @@ static const char np_src_49[] =
     "}\n"
     "\n";
 
-static const char np_src_50[] =
+static const char np_src_51[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10442,7 +10654,246 @@ static const char np_src_50[] =
     "}\n"
     "\n";
 
-static const char np_src_51[] =
+static const char np_src_52[] =
+    "\n"
+    "namespace NativePlaywright;\n"
+    "\n"
+    "/** CDP over a WebSocket (connectOverCDP). Plain PHP streams; ws:// and wss://. */\n"
+    "final class WebSocketConnection implements CdpConnection\n"
+    "{\n"
+    "    private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;\n"
+    "\n"
+    "    /** @var resource|null */\n"
+    "    private $sock = null;\n"
+    "    private string $buf = '';\n"
+    "    private string $fragments = '';\n"
+    "    private int $nextId = 1;\n"
+    "    private bool $closed = false;\n"
+    "    private bool $eof = false;\n"
+    "\n"
+    "    /** @param array<string,string> $headers extra handshake headers */\n"
+    "    public function __construct(string $url, array $headers = [], float $timeout = 30.0)\n"
+    "    {\n"
+    "        $u = parse_url($url);\n"
+    "        if (!is_array($u) || !isset($u['host']) || !in_array($u['scheme'] \077\077 '', ['ws', 'wss'], true)) {\n"
+    "            throw new Exception(\"Invalid WebSocket URL: $url\");\n"
+    "        }\n"
+    "        $tls = $u['scheme'] === 'wss';\n"
+    "        $host = (string)$u['host'];\n"
+    "        $port = (int)($u['port'] \077\077 ($tls \077 443 : 80));\n"
+    "        $path = ($u['path'] \077\077 '/') . (isset($u['query']) \077 '\077' . $u['query'] : '');\n"
+    "        $ctx = stream_context_create(['ssl' => ['peer_name' => $host, 'SNI_enabled' => true]]);\n"
+    "        $sock = @stream_socket_client(($tls \077 'ssl' : 'tcp') . \"://$host:$port\", $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $ctx);\n"
+    "        if ($sock === false) {\n"
+    "            throw new Exception(\"Cannot connect to $url: $errstr\");\n"
+    "        }\n"
+    "        $key = base64_encode(random_bytes(16));\n"
+    "        $req = \"GET $path HTTP/1.1\\r\\nHost: $host:$port\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\"\n"
+    "            . \"Sec-WebSocket-Key: $key\\r\\nSec-WebSocket-Version: 13\\r\\n\";\n"
+    "        foreach ($headers as $k => $v) {\n"
+    "            $req .= \"$k: $v\\r\\n\";\n"
+    "        }\n"
+    "        fwrite($sock, $req . \"\\r\\n\");\n"
+    "        stream_set_timeout($sock, (int)ceil($timeout));\n"
+    "        $resp = '';\n"
+    "        while (!str_contains($resp, \"\\r\\n\\r\\n\")) {\n"
+    "            $chunk = fread($sock, 8192);\n"
+    "            if ($chunk === false || $chunk === '') {\n"
+    "                throw new Exception(\"WebSocket handshake with $url failed\");\n"
+    "            }\n"
+    "            $resp .= $chunk;\n"
+    "        }\n"
+    "        [$head, $rest] = explode(\"\\r\\n\\r\\n\", $resp, 2);\n"
+    "        if (!preg_match('#^HTTP/1\\.1 101#', $head)) {\n"
+    "            throw new Exception('WebSocket handshake failed: ' . strtok($head, \"\\r\\n\"));\n"
+    "        }\n"
+    "        $this->buf = $rest;\n"
+    "        stream_set_blocking($sock, false);\n"
+    "        $this->sock = $sock;\n"
+    "    }\n"
+    "\n"
+    "    private function writeFrame(int $opcode, string $payload): bool\n"
+    "    {\n"
+    "        if ($this->sock === null) {\n"
+    "            return false;\n"
+    "        }\n"
+    "        $len = strlen($payload);\n"
+    "        $frame = chr(0x80 | $opcode);\n"
+    "        if ($len < 126) {\n"
+    "            $frame .= chr(0x80 | $len);\n"
+    "        } elseif ($len < 65536) {\n"
+    "            $frame .= chr(0x80 | 126) . pack('n', $len);\n"
+    "        } else {\n"
+    "            $frame .= chr(0x80 | 127) . pack('J', $len);\n"
+    "        }\n"
+    "        $mask = random_bytes(4);\n"
+    "        $masked = $payload ^ str_repeat($mask, intdiv($len, 4) + 1);\n"
+    "        $data = $frame . $mask . substr($masked, 0, $len);\n"
+    "        while ($data !== '') {\n"
+    "            $n = @fwrite($this->sock, $data);\n"
+    "            if ($n === false) {\n"
+    "                return false;\n"
+    "            }\n"
+    "            if ($n === 0) {\n"
+    "                $r = null;\n"
+    "                $w = [$this->sock];\n"
+    "                $e = null;\n"
+    "                if (@stream_select($r, $w, $e, 1) === false) {\n"
+    "                    return false;\n"
+    "                }\n"
+    "                continue;\n"
+    "            }\n"
+    "            $data = substr($data, $n);\n"
+    "        }\n"
+    "        return true;\n"
+    "    }\n"
+    "\n"
+    "    public function send(string $method, array $params = [], string $sessionId = ''): int\n"
+    "    {\n"
+    "        if ($this->closed) {\n"
+    "            throw new Exception(\"$method: Target page, context or browser has been closed\");\n"
+    "        }\n"
+    "        $id = $this->nextId++;\n"
+    "        $json = '{\"id\":' . $id\n"
+    "            . ',\"method\":' . json_encode($method)\n"
+    "            . ',\"params\":' . ($params === [] \077 '{}' : json_encode($params, self::JSON_FLAGS))\n"
+    "            . ($sessionId === '' \077 '' : ',\"sessionId\":' . json_encode($sessionId))\n"
+    "            . '}';\n"
+    "        if (!$this->writeFrame(1, $json)) {\n"
+    "            throw new Exception(\"$method: Target page, context or browser has been closed\");\n"
+    "        }\n"
+    "        return $id;\n"
+    "    }\n"
+    "\n"
+    "    /** @return list<string> complete text messages in the buffer */\n"
+    "    private function parse(): array\n"
+    "    {\n"
+    "        $out = [];\n"
+    "        while (strlen($this->buf) >= 2) {\n"
+    "            $b0 = ord($this->buf[0]);\n"
+    "            $b1 = ord($this->buf[1]);\n"
+    "            $len = $b1 & 0x7f;\n"
+    "            $off = 2;\n"
+    "            if ($len === 126) {\n"
+    "                if (strlen($this->buf) < 4) {\n"
+    "                    break;\n"
+    "                }\n"
+    "                $len = unpack('n', substr($this->buf, 2, 2))[1];\n"
+    "                $off = 4;\n"
+    "            } elseif ($len === 127) {\n"
+    "                if (strlen($this->buf) < 10) {\n"
+    "                    break;\n"
+    "                }\n"
+    "                $len = unpack('J', substr($this->buf, 2, 8))[1];\n"
+    "                $off = 10;\n"
+    "            }\n"
+    "            $maskLen = ($b1 & 0x80) \077 4 : 0;\n"
+    "            if (strlen($this->buf) < $off + $maskLen + $len) {\n"
+    "                break;\n"
+    "            }\n"
+    "            $payload = substr($this->buf, $off + $maskLen, $len);\n"
+    "            if ($maskLen) {\n"
+    "                $payload ^= str_repeat(substr($this->buf, $off, 4), intdiv($len, 4) + 1);\n"
+    "                $payload = substr($payload, 0, $len);\n"
+    "            }\n"
+    "            $this->buf = (string)substr($this->buf, $off + $maskLen + $len);\n"
+    "            $opcode = $b0 & 0x0f;\n"
+    "            $fin = ($b0 & 0x80) !== 0;\n"
+    "            if ($opcode === 8) {\n"
+    "                $this->eof = true;\n"
+    "                break;\n"
+    "            }\n"
+    "            if ($opcode === 9) {\n"
+    "                $this->writeFrame(10, $payload);\n"
+    "                continue;\n"
+    "            }\n"
+    "            if ($opcode === 10) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            $this->fragments .= $payload;\n"
+    "            if ($fin) {\n"
+    "                $out[] = $this->fragments;\n"
+    "                $this->fragments = '';\n"
+    "            }\n"
+    "        }\n"
+    "        return $out;\n"
+    "    }\n"
+    "\n"
+    "    public function read(float $timeout = 0.0): \077array\n"
+    "    {\n"
+    "        if ($this->closed || $this->sock === null) {\n"
+    "            return null;\n"
+    "        }\n"
+    "        $texts = $this->parse();\n"
+    "        if ($texts === [] && !$this->eof && $timeout > 0) {\n"
+    "            $r = [$this->sock];\n"
+    "            $w = $e = null;\n"
+    "            $sec = (int)floor($timeout);\n"
+    "            @stream_select($r, $w, $e, $sec, (int)(($timeout - $sec) * 1e6));\n"
+    "        }\n"
+    "        while (!$this->eof) {\n"
+    "            $chunk = @fread($this->sock, 1048576);\n"
+    "            if ($chunk === false || ($chunk === '' && feof($this->sock))) {\n"
+    "                $this->eof = true;\n"
+    "                break;\n"
+    "            }\n"
+    "            if ($chunk === '') {\n"
+    "                break;\n"
+    "            }\n"
+    "            $this->buf .= $chunk;\n"
+    "        }\n"
+    "        $texts = array_merge($texts, $this->parse());\n"
+    "        if ($texts === [] && $this->eof) {\n"
+    "            return null;\n"
+    "        }\n"
+    "        $out = [];\n"
+    "        foreach ($texts as $t) {\n"
+    "            $m = json_decode($t, true, 512);\n"
+    "            if (is_array($m)) {\n"
+    "                $out[] = $m;\n"
+    "            }\n"
+    "        }\n"
+    "        return $out;\n"
+    "    }\n"
+    "\n"
+    "    public function fd(): mixed\n"
+    "    {\n"
+    "        return $this->sock;\n"
+    "    }\n"
+    "\n"
+    "    public function pid(): int\n"
+    "    {\n"
+    "        return 0;\n"
+    "    }\n"
+    "\n"
+    "    public function shutdown(): void\n"
+    "    {\n"
+    "        $this->writeFrame(8, pack('n', 1000));\n"
+    "    }\n"
+    "\n"
+    "    public function isClosed(): bool\n"
+    "    {\n"
+    "        return $this->closed;\n"
+    "    }\n"
+    "\n"
+    "    public function close(bool $graceful = true): void\n"
+    "    {\n"
+    "        if ($this->closed) {\n"
+    "            return;\n"
+    "        }\n"
+    "        $this->closed = true;\n"
+    "        if ($graceful) {\n"
+    "            $this->writeFrame(8, pack('n', 1000));\n"
+    "        }\n"
+    "        if ($this->sock !== null) {\n"
+    "            @fclose($this->sock);\n"
+    "            $this->sock = null;\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+    "\n";
+
+static const char np_src_53[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10673,7 +11124,7 @@ static const char np_src_51[] =
     "}\n"
     "\n";
 
-static const char np_src_52[] =
+static const char np_src_54[] =
     "\n"
     "namespace NativePlaywright;\n"
     "\n"
@@ -10827,48 +11278,50 @@ static const np_library_entry np_library[] = {
     {"BrowserContext", np_src_8, sizeof(np_src_8) - 1},
     {"BrowserType", np_src_9, sizeof(np_src_9) - 1},
     {"CDPSession", np_src_10, sizeof(np_src_10) - 1},
-    {"Clock", np_src_11, sizeof(np_src_11) - 1},
-    {"Connection", np_src_12, sizeof(np_src_12) - 1},
-    {"ConsoleMessage", np_src_13, sizeof(np_src_13) - 1},
-    {"CookieJar", np_src_14, sizeof(np_src_14) - 1},
-    {"Coverage", np_src_15, sizeof(np_src_15) - 1},
-    {"Dialog", np_src_16, sizeof(np_src_16) - 1},
-    {"Download", np_src_17, sizeof(np_src_17) - 1},
-    {"ElementHandle", np_src_18, sizeof(np_src_18) - 1},
-    {"EventEmitter", np_src_19, sizeof(np_src_19) - 1},
-    {"Exception", np_src_20, sizeof(np_src_20) - 1},
-    {"Expect", np_src_21, sizeof(np_src_21) - 1},
-    {"ExpectError", np_src_22, sizeof(np_src_22) - 1},
-    {"FileChooser", np_src_23, sizeof(np_src_23) - 1},
-    {"Frame", np_src_24, sizeof(np_src_24) - 1},
-    {"FrameLocator", np_src_25, sizeof(np_src_25) - 1},
-    {"GenericAssertions", np_src_26, sizeof(np_src_26) - 1},
-    {"Har", np_src_27, sizeof(np_src_27) - 1},
-    {"Injected", np_src_28, sizeof(np_src_28) - 1},
-    {"JSError", np_src_29, sizeof(np_src_29) - 1},
-    {"JSHandle", np_src_30, sizeof(np_src_30) - 1},
-    {"Keyboard", np_src_31, sizeof(np_src_31) - 1},
-    {"Locator", np_src_32, sizeof(np_src_32) - 1},
-    {"LocatorAssertions", np_src_33, sizeof(np_src_33) - 1},
-    {"Mouse", np_src_34, sizeof(np_src_34) - 1},
-    {"Page", np_src_35, sizeof(np_src_35) - 1},
-    {"PageAssertions", np_src_36, sizeof(np_src_36) - 1},
-    {"Playwright", np_src_37, sizeof(np_src_37) - 1},
-    {"Request", np_src_38, sizeof(np_src_38) - 1},
-    {"Response", np_src_39, sizeof(np_src_39) - 1},
-    {"Route", np_src_40, sizeof(np_src_40) - 1},
-    {"RouteHandler", np_src_41, sizeof(np_src_41) - 1},
-    {"Screenshots", np_src_42, sizeof(np_src_42) - 1},
-    {"Selectors", np_src_43, sizeof(np_src_43) - 1},
-    {"SwooleTransport", np_src_44, sizeof(np_src_44) - 1},
-    {"TimeoutError", np_src_45, sizeof(np_src_45) - 1},
-    {"Touchscreen", np_src_46, sizeof(np_src_46) - 1},
-    {"Transport", np_src_47, sizeof(np_src_47) - 1},
-    {"Util", np_src_48, sizeof(np_src_48) - 1},
-    {"Waiter", np_src_49, sizeof(np_src_49) - 1},
-    {"WebSocket", np_src_50, sizeof(np_src_50) - 1},
-    {"WebSocketRoute", np_src_51, sizeof(np_src_51) - 1},
-    {"Worker", np_src_52, sizeof(np_src_52) - 1}
+    {"CdpConnection", np_src_11, sizeof(np_src_11) - 1},
+    {"Clock", np_src_12, sizeof(np_src_12) - 1},
+    {"Connection", np_src_13, sizeof(np_src_13) - 1},
+    {"ConsoleMessage", np_src_14, sizeof(np_src_14) - 1},
+    {"CookieJar", np_src_15, sizeof(np_src_15) - 1},
+    {"Coverage", np_src_16, sizeof(np_src_16) - 1},
+    {"Dialog", np_src_17, sizeof(np_src_17) - 1},
+    {"Download", np_src_18, sizeof(np_src_18) - 1},
+    {"ElementHandle", np_src_19, sizeof(np_src_19) - 1},
+    {"EventEmitter", np_src_20, sizeof(np_src_20) - 1},
+    {"Exception", np_src_21, sizeof(np_src_21) - 1},
+    {"Expect", np_src_22, sizeof(np_src_22) - 1},
+    {"ExpectError", np_src_23, sizeof(np_src_23) - 1},
+    {"FileChooser", np_src_24, sizeof(np_src_24) - 1},
+    {"Frame", np_src_25, sizeof(np_src_25) - 1},
+    {"FrameLocator", np_src_26, sizeof(np_src_26) - 1},
+    {"GenericAssertions", np_src_27, sizeof(np_src_27) - 1},
+    {"Har", np_src_28, sizeof(np_src_28) - 1},
+    {"Injected", np_src_29, sizeof(np_src_29) - 1},
+    {"JSError", np_src_30, sizeof(np_src_30) - 1},
+    {"JSHandle", np_src_31, sizeof(np_src_31) - 1},
+    {"Keyboard", np_src_32, sizeof(np_src_32) - 1},
+    {"Locator", np_src_33, sizeof(np_src_33) - 1},
+    {"LocatorAssertions", np_src_34, sizeof(np_src_34) - 1},
+    {"Mouse", np_src_35, sizeof(np_src_35) - 1},
+    {"Page", np_src_36, sizeof(np_src_36) - 1},
+    {"PageAssertions", np_src_37, sizeof(np_src_37) - 1},
+    {"Playwright", np_src_38, sizeof(np_src_38) - 1},
+    {"Request", np_src_39, sizeof(np_src_39) - 1},
+    {"Response", np_src_40, sizeof(np_src_40) - 1},
+    {"Route", np_src_41, sizeof(np_src_41) - 1},
+    {"RouteHandler", np_src_42, sizeof(np_src_42) - 1},
+    {"Screenshots", np_src_43, sizeof(np_src_43) - 1},
+    {"Selectors", np_src_44, sizeof(np_src_44) - 1},
+    {"SwooleTransport", np_src_45, sizeof(np_src_45) - 1},
+    {"TimeoutError", np_src_46, sizeof(np_src_46) - 1},
+    {"Touchscreen", np_src_47, sizeof(np_src_47) - 1},
+    {"Transport", np_src_48, sizeof(np_src_48) - 1},
+    {"Util", np_src_49, sizeof(np_src_49) - 1},
+    {"Waiter", np_src_50, sizeof(np_src_50) - 1},
+    {"WebSocket", np_src_51, sizeof(np_src_51) - 1},
+    {"WebSocketConnection", np_src_52, sizeof(np_src_52) - 1},
+    {"WebSocketRoute", np_src_53, sizeof(np_src_53) - 1},
+    {"Worker", np_src_54, sizeof(np_src_54) - 1}
 };
 
 #endif

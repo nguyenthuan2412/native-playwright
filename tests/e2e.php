@@ -1006,6 +1006,50 @@ function suite(): void
         $p->close();
     });
 
+
+    check('connectOverCDP to a running Chromium', function () {
+        $exe = (new NativePlaywright\BrowserType())->executablePath();
+        $dir = sys_get_temp_dir() . '/np-cdp-' . getmypid();
+        @mkdir($dir);
+        $proc = proc_open([$exe, '--headless', '--no-sandbox', '--remote-debugging-port=9333', "--user-data-dir=$dir", 'about:blank'],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        try {
+            $deadline = microtime(true) + 10;
+            while (microtime(true) < $deadline) {
+                try {
+                    NativePlaywright\BrowserType::cdpVersion('http://127.0.0.1:9333', [], 1);
+                    break;
+                } catch (NativePlaywright\Exception $e) {
+                    usleep(100000);
+                }
+            }
+            $b = Playwright::chromium()->connectOverCDP('http://127.0.0.1:9333');
+            ok($b->isConnected());
+            $default = $b->contexts()[0];
+            ok(count($default->pages()) >= 1, 'existing page attached');
+            $c = $b->newContext();
+            $p = $c->newPage();
+            $p->setContent('<h1>over cdp</h1>');
+            eq($p->locator('h1')->textContent(), 'over cdp');
+            eq($p->evaluate('1 + 1'), 2);
+            $b->close();
+            ok(!$b->isConnected());
+            ok(proc_get_status($proc)['running'], 'close() only disconnects');
+            $b2 = Playwright::chromium()->connectOverCDP(NativePlaywright\BrowserType::cdpVersion('http://127.0.0.1:9333')['webSocketDebuggerUrl']);
+            eq($b2->contexts()[0]->pages()[0]->evaluate('2 * 21'), 42);
+            $b2->close();
+            try {
+                Playwright::chromium()->connect('ws://127.0.0.1:1/');
+                throw new RuntimeException('connect() should explain itself');
+            } catch (NativePlaywright\Exception $e) {
+                ok(str_contains($e->getMessage(), 'connectOverCDP'));
+            }
+        } finally {
+            proc_terminate($proc, 9);
+            proc_close($proc);
+        }
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);
@@ -1013,6 +1057,30 @@ function suite(): void
     });
 
     if (extension_loaded('swoole') && Swoole\Coroutine::getCid() > 0) {
+        check('swoole: HTTP client and expect.poll never block the worker', function () {
+            $api = Playwright::request()->newContext(['baseURL' => BASE]);
+            $wg = new Swoole\Coroutine\WaitGroup();
+            $bodies = [];
+            $t0 = microtime(true);
+            for ($i = 0; $i < 5; $i++) {
+                $wg->add();
+                go(function () use ($api, $wg, &$bodies) {
+                    try {
+                        $bodies[] = $api->get('/api/slow.php')->text();
+                    } finally {
+                        $wg->done();
+                    }
+                });
+            }
+            $wg->wait(10);
+            $elapsed = microtime(true) - $t0;
+            eq($bodies, array_fill(0, 5, 'slow ok'));
+            ok($elapsed < 1.2, sprintf('5 x 300ms requests took %.2fs (should overlap)', $elapsed));
+            $flag = false;
+            go(function () use (&$flag) { Swoole\Coroutine::sleep(0.2); $flag = true; });
+            Expect::poll(function () use (&$flag) { return $flag; }, ['timeout' => 2000])->toBe(true);
+        });
+
         check('swoole: 10 pages concurrently', function () use ($browser) {
             $wg = new Swoole\Coroutine\WaitGroup();
             $titles = [];

@@ -155,6 +155,25 @@ final class Util
         return ['functionDeclaration' => $decl, 'arguments' => $args, 'returnByValue' => !$returnHandle, 'awaitPromise' => true];
     }
 
+    /** True inside a Swoole coroutine. */
+    public static function inCoroutine(): bool
+    {
+        return extension_loaded('swoole') && \Swoole\Coroutine::getCid() > 0;
+    }
+
+    /** Sleep without blocking other coroutines. */
+    public static function sleep(float $seconds): void
+    {
+        if ($seconds <= 0) {
+            return;
+        }
+        if (self::inCoroutine()) {
+            \Swoole\Coroutine::sleep($seconds);
+        } else {
+            usleep((int)($seconds * 1e6));
+        }
+    }
+
     /** CDP RemoteObject (returnByValue) -> PHP value */
     public static function remoteValue(array $ro): mixed
     {

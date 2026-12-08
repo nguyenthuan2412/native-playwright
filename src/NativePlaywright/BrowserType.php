@@ -184,6 +184,92 @@ final class BrowserType
         return $browser;
     }
 
+    /**
+     * Attach to a running Chromium started with --remote-debugging-port (or any CDP endpoint).
+     * $endpointURL: http(s)://host:port (resolved via /json/version) or the ws(s):// browser endpoint.
+     * options: headers (handshake headers), timeout (ms), slowMo, swoole
+     * Existing pages show up in contexts()[0]; close() disconnects and disposes only the contexts created here.
+     */
+    public function connectOverCDP(string $endpointURL, array $options = []): Browser
+    {
+        $timeout = (float)($options['timeout'] ?? 30000) / 1000;
+        $headers = (array)($options['headers'] ?? []);
+        $ws = $endpointURL;
+        if (preg_match('#^https?://#i', $endpointURL) === 1) {
+            $ws = (string)(self::cdpVersion($endpointURL, $headers, $timeout)['webSocketDebuggerUrl'] ?? '');
+            if ($ws === '') {
+                throw new Exception("browserType.connectOverCDP: no webSocketDebuggerUrl at $endpointURL/json/version");
+            }
+        }
+        $conn = new WebSocketConnection($ws, $headers, $timeout);
+        $swoole = $options['swoole'] ?? (extension_loaded('swoole') && \Swoole\Coroutine::getCid() > 0);
+        $t = $swoole ? new SwooleTransport($conn) : new BlockingTransport($conn);
+        $browser = new Browser($t, $conn, $options + ['_connected' => true]);
+        try {
+            $browser->useDefaultContext([]);
+            $browser->initialize($timeout);
+            $browser->waitForExistingPages($timeout);
+        } catch (\Throwable $e) {
+            $t->close();
+            throw new Exception('browserType.connectOverCDP: ' . $e->getMessage(), 0, $e);
+        }
+        return $browser;
+    }
+
+    /**
+     * GET <endpoint>/json/version of a Chromium started with --remote-debugging-port.
+     * (The DevTools HTTP server keeps connections alive, so read exactly Content-Length bytes.)
+     */
+    public static function cdpVersion(string $endpointURL, array $headers = [], float $timeout = 30.0): array
+    {
+        $u = parse_url(rtrim($endpointURL, '/') . '/json/version');
+        if (!is_array($u) || !isset($u['host'])) {
+            throw new Exception("Invalid endpoint: $endpointURL");
+        }
+        $tls = ($u['scheme'] ?? 'http') === 'https';
+        $port = (int)($u['port'] ?? ($tls ? 443 : 80));
+        $sock = @stream_socket_client(($tls ? 'ssl' : 'tcp') . "://{$u['host']}:$port", $errno, $errstr, $timeout);
+        if ($sock === false) {
+            throw new Exception("Cannot connect to $endpointURL: $errstr");
+        }
+        stream_set_timeout($sock, (int)ceil($timeout));
+        $req = "GET {$u['path']} HTTP/1.1\r\nHost: {$u['host']}:$port\r\nConnection: close\r\n";
+        foreach ($headers as $k => $v) {
+            $req .= "$k: $v\r\n";
+        }
+        fwrite($sock, $req . "\r\n");
+        $head = '';
+        while (!str_contains($head, "\r\n\r\n") && !feof($sock)) {
+            $line = fgets($sock);
+            if ($line === false) {
+                break;
+            }
+            $head .= $line;
+        }
+        $len = preg_match('/content-length:\s*(\d+)/i', $head, $m) === 1 ? (int)$m[1] : -1;
+        $body = '';
+        while (!feof($sock) && ($len < 0 || strlen($body) < $len)) {
+            $chunk = fread($sock, $len < 0 ? 8192 : $len - strlen($body));
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $body .= $chunk;
+        }
+        fclose($sock);
+        $v = json_decode($body, true);
+        if (!is_array($v)) {
+            throw new Exception("Unexpected response from $endpointURL/json/version");
+        }
+        return $v;
+    }
+
+    /** Playwright's own server protocol is not CDP: use connectOverCDP() with a Chromium started with --remote-debugging-port. */
+    public function connect(string $wsEndpoint, array $options = []): Browser
+    {
+        throw new Exception('browserType.connect() talks to a Playwright server, which speaks Playwright\'s own protocol. '
+            . 'Start Chromium with --remote-debugging-port and use connectOverCDP() instead.');
+    }
+
     /** Launch with a persistent profile; returns its (default) context. Options = launch + context options. */
     public function launchPersistentContext(string $userDataDir, array $options = []): BrowserContext
     {

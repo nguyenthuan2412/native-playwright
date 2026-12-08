@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the e2e suite in both modes against two local origins.
 cd "$(dirname "$0")/.."
-php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 &
+PHP_CLI_SERVER_WORKERS=6 php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 &
 S1=$!
 php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 &
 S2=$!

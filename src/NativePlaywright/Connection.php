@@ -4,7 +4,7 @@ namespace NativePlaywright;
 use NativePlaywright\Native\Pipe;
 
 /** One Chrome process + its CDP pipe. Raw frames come from the native Pipe class (ext/pipe.c). */
-final class Connection
+final class Connection implements CdpConnection
 {
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
 
@@ -58,7 +58,15 @@ final class Connection
         return $out;
     }
 
-    public function fd(): int
+    public function shutdown(): void
+    {
+        try {
+            $this->send('Browser.close');
+        } catch (Exception $e) {
+        }
+    }
+
+    public function fd(): mixed
     {
         return $this->pipe->fd();
     }

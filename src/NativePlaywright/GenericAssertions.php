@@ -47,7 +47,7 @@ final class GenericAssertions extends Assertions
             if ($left <= 0) {
                 break;
             }
-            usleep((int)(min((float)$intervals[min($i, count($intervals) - 1)], $left) * 1000));
+            Util::sleep(min((float)$intervals[min($i, count($intervals) - 1)], $left) / 1000);
             $i++;
         }
         $this->failWith($matcher, $expected, $value, $timeout, false);

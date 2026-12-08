@@ -52,8 +52,8 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 5 — connecting
 
-- [ ] `BrowserType::connectOverCDP()` (WebSocket client, blocking and Swoole)
-- [ ] `BrowserType::connect()` to a Playwright server — evaluate feasibility (Playwright wire protocol)
+- [x] `BrowserType::connectOverCDP()` (WebSocket client, blocking and Swoole)
+- [x] `BrowserType::connect()` to a Playwright server — not possible (Playwright's own protocol); throws with guidance
 
 ## Milestone 6 — recording
 
