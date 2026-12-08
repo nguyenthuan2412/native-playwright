@@ -1,23 +1,28 @@
 {
     "name": "nguyenthuan2412/native-playwright",
-    "description": "Playwright-style browser automation for PHP over CDP, without Node.js. Works in Swoole coroutines.",
+    "description": "Playwright-style browser automation for PHP over CDP, without Node.js. Works in Swoole coroutines. PHP 8.1+, NTS and ZTS.",
     "type": "php-ext",
     "license": "Apache-2.0",
-    "keywords": ["playwright", "browser", "automation", "chromium", "cdp", "headless", "swoole", "scraping", "testing"],
+    "keywords": [
+        "playwright",
+        "browser",
+        "automation",
+        "chromium",
+        "cdp",
+        "headless",
+        "swoole",
+        "scraping",
+        "testing"
+    ],
     "homepage": "https://github.com/nguyenthuan2412/native-playwright",
     "require": {
-        "php": ">=8.4 <8.6"
+        "php": ">=8.1"
     },
     "php-ext": {
         "extension-name": "native_playwright",
         "build-path": "ext",
-        "os-families-exclude": ["windows"],
-        "configure-options": [
-            {
-                "name": "with-gmp-dir",
-                "needs-value": true,
-                "description": "GMP/MPFR install prefix (default: auto-detect)"
-            }
+        "os-families-exclude": [
+            "windows"
         ]
     }
 }

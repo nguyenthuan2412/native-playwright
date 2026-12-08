@@ -1,22 +1,20 @@
 <?php
 namespace NativePlaywright;
 
-/** One Chrome process + its CDP pipe. Raw frames come from C++ (src/native/pipe.cc). */
+use NativePlaywright\Native\Pipe;
+
+/** One Chrome process + its CDP pipe. Raw frames come from the native Pipe class (ext/pipe.c). */
 final class Connection
 {
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
 
-    private mixed $pipe;
+    private Pipe $pipe;
     private int $nextId = 1;
     private bool $closed = false;
 
     public function __construct(string $executable, array $args = [], string $userDataDir = '')
     {
-        $p = \pwlite_spawn($executable, $args, $userDataDir);
-        if (is_string($p)) {
-            throw new Exception($p);
-        }
-        $this->pipe = $p;
+        $this->pipe = Pipe::spawn($executable, $args, $userDataDir);
     }
 
     public function send(string $method, array $params = [], string $sessionId = ''): int
@@ -30,7 +28,7 @@ final class Connection
             . ',"params":' . ($params === [] ? '{}' : json_encode($params, self::JSON_FLAGS))
             . ($sessionId === '' ? '' : ',"sessionId":' . json_encode($sessionId))
             . '}';
-        if (!\pwlite_write($this->pipe, $json)) {
+        if (!$this->pipe->write($json)) {
             throw new Exception("$method: Target page, context or browser has been closed");
         }
         return $id;
@@ -45,7 +43,7 @@ final class Connection
         if ($this->closed) {
             return null;
         }
-        $frames = \pwlite_read($this->pipe, $timeout);
+        $frames = $this->pipe->read($timeout);
         if ($frames === null) {
             return null;
         }
@@ -61,12 +59,12 @@ final class Connection
 
     public function fd(): int
     {
-        return \pwlite_fd($this->pipe);
+        return $this->pipe->fd();
     }
 
     public function pid(): int
     {
-        return \pwlite_pid($this->pipe);
+        return $this->pipe->pid();
     }
 
     public function isClosed(): bool
@@ -80,6 +78,6 @@ final class Connection
             return;
         }
         $this->closed = true;
-        \pwlite_close($this->pipe, $graceful);
+        $this->pipe->close($graceful);
     }
 }

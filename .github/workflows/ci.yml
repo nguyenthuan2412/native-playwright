@@ -5,14 +5,25 @@ on:
   pull_request:
 
 jobs:
+  library-up-to-date:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: ext/library.h matches src/
+        run: php tools/gen-library.php && git diff --exit-code ext/library.h
+
   test:
-    name: PHP ${{ matrix.php }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: PHP ${{ matrix.php }} ${{ matrix.ts }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.4', '8.5']
-        os: [ubuntu-24.04]
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+        ts: [nts, ts]
     steps:
       - uses: actions/checkout@v4
 
@@ -22,12 +33,13 @@ jobs:
           extensions: swoole
           coverage: none          # Xdebug is incompatible with Swoole coroutines
           tools: phpize, php-config
-
-      - name: Build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev gdb
+        env:
+          phpts: ${{ matrix.ts }}
 
       - name: Environment
-        run: php -v && php --ri swoole | grep -i version
+        run: |
+          php -r 'echo PHP_VERSION, PHP_ZTS ? " ZTS" : " NTS", PHP_EOL;'
+          php --ri swoole | grep -i -m1 version || echo "swoole not available"
 
       - name: Build extension (phpize, as PECL/PIE do)
         working-directory: ext
@@ -40,15 +52,7 @@ jobs:
       - name: Install chrome-headless-shell
         run: |
           npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/chs" > chs.txt
-          echo "NATIVE_PLAYWRIGHT_CHROME=$(awk '{print $2}' chs.txt | tail -1)" >> "$GITHUB_ENV"
+          echo "NATIVE_PLAYWRIGHT_CHROME=$(find "$HOME/chs" -type f -name chrome-headless-shell | head -1)" >> "$GITHUB_ENV"
 
       - name: End-to-end tests (blocking + Swoole)
         run: EXT="$PWD/ext/modules/native_playwright.so" tests/run.sh
-
-      - name: Backtrace on crash
-        if: failure()
-        run: |
-          php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 &
-          php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 &
-          sleep 1
-          gdb -batch -ex run -ex 'bt 40' --args php -d extension="$PWD/ext/modules/native_playwright.so" tests/e2e.php swoole 2>&1 | grep -vE 'PASS|^\[New Thread|^\[Thread' | tail -60

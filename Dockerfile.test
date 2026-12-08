@@ -1,0 +1,14 @@
+# Test image: official PHP image + chrome-headless-shell + Swoole + build tools.
+#   docker build -f Dockerfile.test --build-arg PHP_TAG=8.1-zts -t np-test:8.1-zts .
+ARG PHP_TAG=8.5-cli
+FROM php:${PHP_TAG}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell fonts-liberation procps \
+    && rm -rf /var/lib/apt/lists/*
+# newest Swoole that supports this PHP version
+RUN for v in "" 6.0.2 5.1.8; do \
+      if printf '\n\n\n\n\n\n\n\n' | pecl install -D 'enable-sockets="no" enable-openssl="no" enable-mysqlnd="no" enable-swoole-curl="no" enable-cares="no" enable-brotli="no" enable-zstd="no"' swoole${v:+-$v} >/tmp/swoole.log 2>&1; then \
+        docker-php-ext-enable swoole && break; fi; done; \
+    php --ri swoole | grep -m1 -i version || (echo "no swoole for this PHP"; tail -5 /tmp/swoole.log)
+ENV NATIVE_PLAYWRIGHT_CHROME=/usr/lib/chromium/chromium-headless-shell
+WORKDIR /work

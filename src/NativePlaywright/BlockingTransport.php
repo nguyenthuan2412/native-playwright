@@ -1,7 +1,7 @@
 <?php
 namespace NativePlaywright;
 
-/** Plain PHP (CLI / FPM): waits with poll() inside the C++ layer. Reentrant. */
+/** Plain PHP (CLI / FPM): waits with poll() inside the native Pipe. Reentrant. */
 final class BlockingTransport extends Transport
 {
     /** @var list<array> messages read but not yet handled (keeps ordering under reentrancy) */

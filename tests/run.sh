@@ -7,7 +7,12 @@ php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 &
 S2=$!
 sleep 0.5
 rc=0
-php -d extension=${EXT:-$PWD/native_playwright.so} tests/e2e.php || rc=1
-php -d extension=${EXT:-$PWD/native_playwright.so} tests/e2e.php swoole || rc=1
+EXT=${EXT:-$PWD/ext/modules/native_playwright.so}
+php -d extension=$EXT tests/e2e.php || rc=1
+if php -m | grep -qi '^swoole$'; then
+  php -d extension=$EXT tests/e2e.php swoole || rc=1
+else
+  echo "== Swoole not installed: skipping coroutine mode"
+fi
 kill $S1 $S2
 exit $rc

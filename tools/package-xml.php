@@ -30,7 +30,7 @@ $xml = <<<XML
  <name>native_playwright</name>
  <channel>pecl.php.net</channel>
  <summary>Playwright-style browser automation for PHP over CDP, without Node.js</summary>
- <description>Drives Chromium directly over the Chrome DevTools Protocol (pipe transport) with a Playwright-compatible API: locators with auto-waiting, network interception, frames, dialogs, downloads, screenshots and PDF. Works in plain PHP and inside Swoole coroutines. Written in PHP and compiled to C++ with TypePHP.</description>
+ <description>Drives Chromium directly over the Chrome DevTools Protocol (pipe transport) with a Playwright-compatible API: locators with auto-waiting, network interception, frames, dialogs, downloads, screenshots and PDF. Works in plain PHP and inside Swoole coroutines. Native code (C) handles the browser process and pipe; the Playwright API is written in PHP and embedded in the extension.</description>
  <lead>
   <name>{$x($lead['name'])}</name>
   <user>{$x($lead['user'])}</user>
@@ -55,8 +55,7 @@ $contents  </dir>
  <dependencies>
   <required>
    <php>
-    <min>8.4.0</min>
-    <max>8.5.99</max>
+    <min>8.1.0</min>
    </php>
    <pearinstaller>
     <min>1.10.0</min>
@@ -64,9 +63,7 @@ $contents  </dir>
   </required>
  </dependencies>
  <providesextension>native_playwright</providesextension>
- <extsrcrelease>
-  <configureoption name="with-gmp-dir" default="no" prompt="GMP/MPFR install prefix (no = auto-detect)"/>
- </extsrcrelease>
+ <extsrcrelease/>
 </package>
 
 XML;
