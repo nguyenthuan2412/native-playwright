@@ -2017,7 +2017,7 @@ namespace NativePlaywright {
         let r = el.getBoundingClientRect();
         if (!inViewport(r)) { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); r = el.getBoundingClientRect(); }
         if (!opts.force && action !== 'fill' && action !== 'focus') {
-          await raf();   // one frame later: a moving element has a different box (Playwright: stable across consecutive frames)
+          await raf(); await raf();   // same box across consecutive frames (Playwright); one frame was measured to drop rapid repeated link clicks
           const r2 = el.getBoundingClientRect();
           if (r2.x !== r.x || r2.y !== r.y || r2.width !== r.width || r2.height !== r.height) return { status: 'retry', reason: 'element is not stable' };
           r = r2;
@@ -2777,7 +2777,14 @@ namespace NativePlaywright {
         public function poke(): void {}
 
         /** @internal Hook after input actions (slowMo). */
-        public function afterAction(): void {}
+        /** @internal sequence number of the last navigation request; pass it to afterAction() */
+        public function navSeq(): int {}
+
+        /**
+         * @internal Like Playwright: a navigation started by the action (link click, form submit, Enter...) must commit,
+         * turn into a download, or be cancelled before the action returns. Skipped with options['noWaitAfter'].
+         */
+        public function afterAction(int $navSince = -1, array $options = []): void {}
 
         // ------------------------------------------------------------ initialization
 
@@ -2921,7 +2928,7 @@ namespace NativePlaywright {
         public function context(): BrowserContext {}
 
         /** @internal */
-        public function emitDownload(Download $d): void {}
+        public function emitDownload(Download $d, string $frameId = ''): void {}
 
         /** @internal */
         public function emitPopup(Page $p): void {}

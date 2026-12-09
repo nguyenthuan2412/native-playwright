@@ -412,7 +412,7 @@ const api = {
     let r = el.getBoundingClientRect();
     if (!inViewport(r)) { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); r = el.getBoundingClientRect(); }
     if (!opts.force && action !== 'fill' && action !== 'focus') {
-      await raf();   // one frame later: a moving element has a different box (Playwright: stable across consecutive frames)
+      await raf(); await raf();   // same box across consecutive frames (Playwright); one frame was measured to drop rapid repeated link clicks
       const r2 = el.getBoundingClientRect();
       if (r2.x !== r.x || r2.y !== r.y || r2.width !== r.width || r2.height !== r.height) return { status: 'retry', reason: 'element is not stable' };
       r = r2;

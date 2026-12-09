@@ -1209,6 +1209,25 @@ function suite(): void
 
     // ------------------------------------------------------------ API surface (Milestone 7 coverage)
 
+    check('click waits for the navigation it started to commit (noWaitAfter skips)', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<a href="' . BASE . '/api/slow.php">slow</a>');
+            $p->locator('a')->click();
+            ok(str_contains($p->url(), '/api/slow.php'), 'committed before click() returned: ' . $p->url());
+            $p->setContent('<a href="' . BASE . '/api/slow.php?x">slow</a><a id=dl href="' . BASE . '/download.php">dl</a>');
+            $p->locator('a')->first()->click(['noWaitAfter' => true]);
+            ok(!str_contains($p->url(), 'slow.php?x'), 'noWaitAfter returns before commit');
+            $p->waitForURL('**/slow.php?x');
+            $p->setContent('<a id=dl href="' . BASE . '/download.php">dl</a>');
+            for ($i = 0; $i < 10; $i++) { // a click right after a download must not be dropped
+                $p->expectDownload(fn() => $p->locator('#dl')->click(), ['timeout' => 5000]);
+            }
+        } finally {
+            $p->close();
+        }
+    });
+
     check('api: locator and/or/all/getByAltText/getByTitle', function () use ($ctx) {
         $p = $ctx->newPage();
         try {

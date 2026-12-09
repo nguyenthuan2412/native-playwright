@@ -252,7 +252,7 @@ final class Browser
                 if ($page !== null) {
                     $d = new Download($page, $page->context(), (string)$p['guid'], (string)$p['url'], (string)$p['suggestedFilename'], $page->context()->downloadDir());
                     $this->downloads[(string)$p['guid']] = $d;
-                    $page->emitDownload($d);
+                    $page->emitDownload($d, (string)$p['frameId']);
                 }
                 break;
             case 'Browser.downloadProgress':

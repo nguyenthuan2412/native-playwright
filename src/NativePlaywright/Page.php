@@ -22,6 +22,9 @@ final class Page
     private array $bindings = [];
     /** @var list<Waiter> woken on any state change */
     private array $pokes = [];
+    /** @var array<string, int> frameId => sequence number of a navigation requested in this tab and not yet settled */
+    private array $pendingNavs = [];
+    private int $navSeq = 0;
     /** @var list<ConsoleMessage> */
     private array $consoleLog = [];
     /** @var list<JSError> */
@@ -239,8 +242,29 @@ final class Page
     }
 
     /** @internal Hook after input actions (slowMo). */
-    public function afterAction(): void
+    /** @internal sequence number of the last navigation request; pass it to afterAction() */
+    public function navSeq(): int
     {
+        return $this->navSeq;
+    }
+
+    /**
+     * @internal Like Playwright: a navigation started by the action (link click, form submit, Enter...) must commit,
+     * turn into a download, or be cancelled before the action returns. Skipped with options['noWaitAfter'].
+     */
+    public function afterAction(int $navSince = -1, array $options = []): void
+    {
+        if ($navSince >= 0 && empty($options['noWaitAfter']) && $this->pendingNavs !== []) {
+            $pending = fn(): bool => $this->pendingNavs !== [] && max($this->pendingNavs) > $navSince && !$this->closed;
+            if ($pending()) {
+                try {
+                    $this->waitForCondition(fn(): bool => !$pending(), $this->navigationTimeoutSeconds([]), 'waiting for scheduled navigations to finish');
+                } catch (TimeoutError $e) {
+                    $this->pendingNavs = []; // never block later actions on a navigation Chromium dropped
+                    throw $e;
+                }
+            }
+        }
         $slow = $this->browser->slowMo();
         if ($slow > 0) {
             $this->waitForTimeout($slow);
@@ -462,6 +486,18 @@ final class Page
             $session = $this->sessionId;
         }
         $childSession = $session === $this->sessionId ? '' : $session;
+        if ($method === 'Page.frameRequestedNavigation') {
+            if (($p['disposition'] ?? 'currentTab') === 'currentTab') {
+                $this->pendingNavs[(string)$p['frameId']] = ++$this->navSeq;
+            }
+        } elseif ($this->pendingNavs !== [] && in_array($method, ['Page.frameNavigated', 'Page.navigatedWithinDocument', 'Page.frameStoppedLoading',
+            'Page.frameClearedScheduledNavigation', 'Page.frameDetached'], true)) {
+            $fid = (string)($method === 'Page.frameNavigated' ? $p['frame']['id'] : $p['frameId']);
+            if (isset($this->pendingNavs[$fid])) {
+                unset($this->pendingNavs[$fid]);
+                $this->poke();
+            }
+        }
         switch ($method) {
             case 'Page.frameAttached':
                 $id = (string)$p['frameId'];
@@ -1411,8 +1447,12 @@ final class Page
     }
 
     /** @internal */
-    public function emitDownload(Download $d): void
+    public function emitDownload(Download $d, string $frameId = ''): void
     {
+        if (isset($this->pendingNavs[$frameId])) {
+            unset($this->pendingNavs[$frameId]);
+            $this->poke(); // wake an action waiting for this navigation
+        }
         $this->emit('download', $d);
     }
 

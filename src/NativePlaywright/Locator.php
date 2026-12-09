@@ -392,6 +392,7 @@ final class Locator
 
     private function doClick(array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $p = $this->prepare('locator.click', 'click', $options);
         if (!empty($options['trial'])) {
             return;
@@ -400,7 +401,7 @@ final class Locator
         $this->withModifiers($options, static function () use ($page, $p, $options): void {
             $page->mouse->click((float)$p['x'], (float)$p['y'], $options);
         });
-        $page->afterAction();
+        $page->afterAction($navSince, $options);
     }
 
     public function dblclick(array $options = []): void
@@ -410,6 +411,7 @@ final class Locator
 
     private function doDblclick(array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $options['clickCount'] = 2;
         $p = $this->prepare('locator.dblclick', 'dblclick', $options);
         if (!empty($options['trial'])) {
@@ -419,7 +421,7 @@ final class Locator
         $this->withModifiers($options, static function () use ($page, $p, $options): void {
             $page->mouse->click((float)$p['x'], (float)$p['y'], $options);
         });
-        $page->afterAction();
+        $page->afterAction($navSince, $options);
     }
 
     public function tap(array $options = []): void
@@ -429,6 +431,7 @@ final class Locator
 
     private function doTap(array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $p = $this->prepare('locator.tap', 'tap', $options);
         if (!empty($options['trial'])) {
             return;
@@ -437,7 +440,7 @@ final class Locator
         $this->withModifiers($options, static function () use ($page, $p): void {
             $page->touchscreen->tap((float)$p['x'], (float)$p['y']);
         });
-        $page->afterAction();
+        $page->afterAction($navSince, $options);
     }
 
     public function hover(array $options = []): void
@@ -465,6 +468,7 @@ final class Locator
 
     private function doFill(string $value, array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $force = (bool)($options['force'] ?? false);
         $mode = (string)$this->retrying('locator.fill', $options, static function (Frame $f, string $sel) use ($value, $force): array {
             $r = $f->utilValue('__pwlite.fill(' . self::js($sel) . ', true, ' . self::js($value) . ', ' . self::js($force) . ')');
@@ -478,7 +482,7 @@ final class Locator
                 $page->keyboard->insertText($value);
             }
         }
-        $page->afterAction();
+        $page->afterAction($navSince, $options);
     }
 
     public function clear(array $options = []): void
@@ -517,9 +521,10 @@ final class Locator
 
     private function doPress(string $key, array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $this->focus($options);
         $this->page()->keyboard->press($key, $options);
-        $this->page()->afterAction();
+        $this->page()->afterAction($navSince, $options);
     }
 
     public function focus(array $options = []): void
@@ -595,6 +600,7 @@ final class Locator
 
     private function doSelectOption(string|array $values, array $options = []): array
     {
+        $navSince = $this->page()->navSeq();
         $list = is_string($values) ? [$values] : (array_is_list($values) ? $values : [$values]);
         $opts = [];
         foreach ($list as $v) {
@@ -605,7 +611,7 @@ final class Locator
             $v = $f->utilValue('__pwlite.selectOption(' . self::js($sel) . ', true, ' . self::js($opts) . ', ' . self::js($force) . ')');
             return $v === null ? ['retry' => 'waiting for element and option(s) to be available'] : ['ok' => $v];
         }, true);
-        $this->page()->afterAction();
+        $this->page()->afterAction($navSince, $options);
         return $r;
     }
 
@@ -676,6 +682,7 @@ final class Locator
 
     private function doDragTo(Locator $target, array $options = []): void
     {
+        $navSince = $this->page()->navSeq();
         $src = $this->prepare('locator.dragTo', 'hover', ['position' => $options['sourcePosition'] ?? null] + $options);
         $mouse = $this->page()->mouse;
         $mouse->move((float)$src['x'], (float)$src['y']);
@@ -683,7 +690,7 @@ final class Locator
         $dst = $target->prepare('locator.dragTo', 'hover', ['position' => $options['targetPosition'] ?? null, 'force' => true] + $options);
         $mouse->move((float)$dst['x'], (float)$dst['y'], ['steps' => (int)($options['steps'] ?? 5)]);
         $mouse->up();
-        $this->page()->afterAction();
+        $this->page()->afterAction($navSince, $options);
     }
 
     public function scrollIntoViewIfNeeded(array $options = []): void
