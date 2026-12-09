@@ -142,7 +142,7 @@ const har = `${tmpdir()}/np-bench-${process.pid}.har`;
 await bench('recordHar: 5 requests', 10, async () => {
   const c = await browser.newContext({ recordHar: { path: har } });
   const p = await c.newPage();
-  await p.goto(`${base}/index.html`);
+  await p.goto(`${base}/second.html`);
   await p.evaluate(() => Promise.all([1, 2, 3, 4].map(i => fetch('/api/data.json?' + i))));
   await c.close();
 });
@@ -150,7 +150,7 @@ await bench('routeFromHAR: replay 5 requests', 20, async () => {
   const c = await browser.newContext();
   await c.routeFromHAR(har);
   const p = await c.newPage();
-  await p.goto(`${base}/index.html`);
+  await p.goto(`${base}/second.html`);
   await p.evaluate(() => Promise.all([1, 2, 3, 4].map(i => fetch('/api/data.json?' + i))));
   await c.close();
 });

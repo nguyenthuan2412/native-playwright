@@ -702,8 +702,14 @@ final class BrowserContext
         if ($this->hars !== []) {
             // fetch() resolves on headers: give bodies still streaming a moment, then record them as they are
             $deadline = microtime(true) + 2;
-            while (microtime(true) < $deadline && array_sum(array_map(static fn(Page $p): int => $p->inflightResponses(), $this->pages())) > 0) {
-                $this->t->sleep(0.01);
+            foreach ($this->pages() as $p) {
+                $left = $deadline - microtime(true);
+                if ($left > 0 && $p->inflightResponses() > 0) {
+                    try {
+                        $p->waitForCondition(static fn(): bool => $p->inflightResponses() === 0 || $p->isClosed(), $left, 'recordHar');
+                    } catch (Exception $e) {
+                    }
+                }
             }
             foreach ($this->pages() as $p) {
                 $p->recordInflightHar();

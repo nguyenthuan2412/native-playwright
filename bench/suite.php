@@ -149,7 +149,7 @@ $har = sys_get_temp_dir() . '/np-bench-' . getmypid() . '.har';
 bench('recordHar: 5 requests', 10, function () use ($browser, $base, $har) {
     $c = $browser->newContext(['recordHar' => ['path' => $har]]);
     $p = $c->newPage();
-    $p->goto("$base/index.html");
+    $p->goto("$base/second.html");
     $p->evaluate('() => Promise.all([1,2,3,4].map(i => fetch("/api/data.json?" + i)))');
     $c->close();
 });
@@ -157,7 +157,7 @@ bench('routeFromHAR: replay 5 requests', 20, function () use ($browser, $base, $
     $c = $browser->newContext();
     $c->routeFromHAR($har);
     $p = $c->newPage();
-    $p->goto("$base/index.html");
+    $p->goto("$base/second.html");
     $p->evaluate('() => Promise.all([1,2,3,4].map(i => fetch("/api/data.json?" + i)))');
     $c->close();
 });
