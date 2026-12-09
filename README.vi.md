@@ -86,8 +86,8 @@ Sau đó cài Chrome: xem [Cài Chrome](#cài-chrome).
 Mỗi [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) đều kèm một gói PECL:
 
 ```bash
-curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.1/native_playwright-1.0.1.tgz
-pecl install ./native_playwright-1.0.1.tgz
+curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.2/native_playwright-1.0.2.tgz
+pecl install ./native_playwright-1.0.2.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
 ```
 
@@ -1211,5 +1211,5 @@ Quy ước khi đóng góp:
 ### Phát hành
 
 1. Tăng `PHP_NATIVE_PLAYWRIGHT_VERSION` trong `ext/php_native_playwright.h`, rồi chạy `make package`.
-2. Commit rồi gắn tag: `git tag v1.0.1 && git push --tags`.
+2. Commit rồi gắn tag: `git tag v1.0.2 && git push --tags`.
 3. Workflow release sẽ build `native_playwright-<version>.tgz` (gói PECL) và đính kèm vào GitHub release. Packagist nhận tag mới để phục vụ PIE.

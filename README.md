@@ -86,8 +86,8 @@ Then install Chrome: see [Installing Chrome](#installing-chrome).
 Each [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) ships a PECL package:
 
 ```bash
-curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.1/native_playwright-1.0.1.tgz
-pecl install ./native_playwright-1.0.1.tgz
+curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.2/native_playwright-1.0.2.tgz
+pecl install ./native_playwright-1.0.2.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
 ```
 
@@ -1211,5 +1211,5 @@ Contribution guidelines:
 ### Releasing
 
 1. Bump `PHP_NATIVE_PLAYWRIGHT_VERSION` in `ext/php_native_playwright.h`, then run `make package`.
-2. Commit, then tag: `git tag v1.0.1 && git push --tags`.
+2. Commit, then tag: `git tag v1.0.2 && git push --tags`.
 3. The release workflow builds `native_playwright-<version>.tgz` (PECL) and attaches it to the GitHub release. Packagist picks up the tag for PIE.
