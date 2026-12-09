@@ -154,9 +154,7 @@ final class BrowserType
                 $features[] = 'site-per-process';
             }
             $args[] = '--disable-features=' . implode(',', $features);
-            if (PHP_OS_FAMILY === 'Linux') {
-                $args[] = '--no-zygote';
-            }
+            // keep the zygote: renderers forked from it share memory (--no-zygote cost ~12% more PSS, 5 pages)
         }
         if (!($options['chromiumSandbox'] ?? false)) {
             $args[] = '--no-sandbox';

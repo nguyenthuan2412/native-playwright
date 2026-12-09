@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core';
 import { execSync } from 'node:child_process';
-const b = await chromium.launch({ executablePath: process.env.NATIVE_PLAYWRIGHT_CHROME, args: ['--no-zygote'] });
+const b = await chromium.launch({ executablePath: process.env.NATIVE_PLAYWRIGHT_CHROME});
 for (let i = 0; i < 5; i++) {
   const p = await (await b.newContext()).newPage();
   await p.goto(`data:text/html,<h1>page ${i}</h1><script>for(let i=0;i<1e5;i++)window["k"+i%100]=i</script>`);

@@ -26,7 +26,18 @@ $t = microtime(true);
 for ($i = 0; $i < 20; $i++) $p->evaluate("'x'.repeat(1000000)"); // 1 MB response payload
 $bigResp = (microtime(true) - $t) / 20 * 1e3;
 
+// actions: locator resolution + actionability checks + input events, 200 each
+$p->setContent('<button onclick="this.dataset.n=(+this.dataset.n||0)+1">b</button><input>');
+$btn = $p->locator('button'); $inp = $p->locator('input');
+for ($i = 0; $i < 20; $i++) $btn->click();
+$t = microtime(true);
+for ($i = 0; $i < 200; $i++) $btn->click();
+$click = (microtime(true) - $t) / 200 * 1e3;
+$t = microtime(true);
+for ($i = 0; $i < 200; $i++) $inp->fill("v$i");
+$fill = (microtime(true) - $t) / 200 * 1e3;
+
 $rss = (int)trim((string)shell_exec('ps -o rss= -p ' . getmypid())) / 1024;
-printf("pwlite   launch %.0f ms | evaluate %.1f µs/op | goto %.2f ms | 1MB req %.2f ms | 1MB resp %.2f ms | driver RSS %.1f MB (PHP process)\n",
-    $launch * 1e3, $eval, $goto, $bigReq, $bigResp, $rss);
+printf("pwlite   launch %.0f ms | evaluate %.1f µs/op | goto %.2f ms | 1MB req %.2f ms | 1MB resp %.2f ms | click %.2f ms | fill %.2f ms | driver RSS %.1f MB (PHP process)\n",
+    $launch * 1e3, $eval, $goto, $bigReq, $bigResp, $click, $fill, $rss);
 $b->close();
