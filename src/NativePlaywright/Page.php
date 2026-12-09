@@ -254,6 +254,14 @@ final class Page
      */
     public function afterAction(int $navSince = -1, array $options = []): void
     {
+        if ($navSince >= 0 && empty($options['noWaitAfter'])) {
+            // like Playwright's inputActionEpilogue: one round trip through the renderer so a navigation request
+            // emitted by the input has arrived before we look
+            try {
+                $this->send('Page.enable');
+            } catch (Exception $e) {
+            }
+        }
         if ($navSince >= 0 && empty($options['noWaitAfter']) && $this->pendingNavs !== []) {
             $pending = fn(): bool => $this->pendingNavs !== [] && max($this->pendingNavs) > $navSince && !$this->closed;
             if ($pending()) {
@@ -1107,6 +1115,29 @@ final class Page
     {
         $tr = $this->context->activeTracing();
         return $tr === null ? $fn() : $tr->action($this, $class, $method, $params, $title, $fn);
+    }
+
+    /** @internal requests that have a response but whose body is still loading */
+    public function inflightResponses(): int
+    {
+        $n = 0;
+        foreach ($this->requests as $r) {
+            if ($r->response !== null) {
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /** @internal on context close: put still-loading responses into the HAR as they are */
+    public function recordInflightHar(): void
+    {
+        foreach ($this->requests as $id => $r) {
+            if ($r->response !== null) {
+                unset($this->requests[$id]);
+                $this->recordHar($r);
+            }
+        }
     }
 
     private function recordHar(Request $req): void

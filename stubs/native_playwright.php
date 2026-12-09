@@ -2839,6 +2839,12 @@ namespace NativePlaywright {
         /** @internal run $fn as a trace action when the context is tracing */
         public function traced(string $class, string $method, array $params, string $title, \Closure $fn): mixed {}
 
+        /** @internal requests that have a response but whose body is still loading */
+        public function inflightResponses(): int {}
+
+        /** @internal on context close: put still-loading responses into the HAR as they are */
+        public function recordInflightHar(): void {}
+
         /** Serve this page's requests from a HAR file; see BrowserContext::routeFromHAR() for options. */
         public function routeFromHAR(string $har, array $options = []): void {}
 

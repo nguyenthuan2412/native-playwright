@@ -904,6 +904,19 @@ function suite(): void
     });
 
 
+    check('HAR: responses still loading at close() are recorded', function () use ($browser) {
+        $f = sys_get_temp_dir() . '/np-har-inflight-' . getmypid() . '.har';
+        $c = $browser->newContext(['baseURL' => BASE, 'recordHar' => ['path' => $f, 'urlFilter' => '**/api/data.json*']]);
+        $p = $c->newPage();
+        $p->goto('/second.html');
+        $p->evaluate('() => Promise.all([1, 2, 3, 4].map(i => fetch("/api/data.json?" + i)))'); // resolves on headers
+        $c->close();
+        $urls = array_map(fn($e) => $e['request']['url'], json_decode(file_get_contents($f), true)['log']['entries']);
+        @unlink($f);
+        sort($urls);
+        eq($urls, array_map(fn($i) => BASE . "/api/data.json?$i", [1, 2, 3, 4]));
+    });
+
     check('HAR: entries without a response replay as failures, never hang', function () use ($browser) {
         $f = sys_get_temp_dir() . '/np-har-noresp-' . getmypid() . '.har';
         $entry = fn(string $url, int $status, string $text) => ['startedDateTime' => '2026-01-01T00:00:00.000Z', 'time' => 1,
