@@ -64,3 +64,50 @@ jobs:
       - name: Trace Viewer compatibility (Playwright's own viewer opens our trace.zip)
         if: matrix.php == '8.5' && matrix.ts == 'nts'
         run: EXT="$PWD/ext/modules/native_playwright.so" tests/trace-viewer.sh
+
+      - name: Swoole HTTP server example (concurrent requests)
+        run: |
+          if php -m | grep -qi '^swoole$'; then EXT="$PWD/ext/modules/native_playwright.so" tests/swoole-server.sh; else echo "swoole not available"; fi
+
+  install:
+    name: Install via ${{ matrix.via }} (PHP ${{ matrix.php }} ${{ matrix.ts }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        via: [pecl, pie]
+        php: ['8.1', '8.5']
+        ts: [nts, ts]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: phpize, php-config, pecl, composer
+        env:
+          phpts: ${{ matrix.ts }}
+
+      - name: Install with PECL (from the package tgz the release publishes)
+        if: matrix.via == 'pecl'
+        run: |
+          cd ext && pecl package package.xml && cd ..
+          sudo pecl install -f ext/native_playwright-*.tgz
+          echo "extension=native_playwright" | sudo tee "$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')/50-native_playwright.ini"
+
+      - name: Install with PIE (path repository = this checkout)
+        if: matrix.via == 'pie'
+        run: |
+          curl -fsSL -o pie.phar https://github.com/php/pie/releases/latest/download/pie.phar
+          sudo install -m 755 pie.phar /usr/local/bin/pie
+          pie repository:add path "$PWD"
+          pie install 'nguyenthuan2412/native-playwright:*@dev'
+
+      - name: Extension loads and works
+        run: |
+          php --ri native_playwright
+          npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/chs" > chs.txt
+          export NATIVE_PLAYWRIGHT_CHROME=$(find "$HOME/chs" -type f -name chrome-headless-shell | head -1)
+          php -r '$b = NativePlaywright\Playwright::chromium()->launch(); $p = $b->newPage(); $p->setContent("<h1>ok</h1>"); NativePlaywright\expect($p->locator("h1"))->toHaveText("ok"); echo $b->version(), " OK\n"; $b->close();'

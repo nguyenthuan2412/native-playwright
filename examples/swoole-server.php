@@ -6,7 +6,7 @@ use NativePlaywright\Browser;
 use NativePlaywright\Playwright;
 use Swoole\Http\Server;
 
-$server = new Server('0.0.0.0', 9501);
+$server = new Server('0.0.0.0', (int)(getenv('PORT') ?: 9501));
 $server->set(['worker_num' => 2, 'enable_coroutine' => true, 'hook_flags' => SWOOLE_HOOK_ALL]);
 
 /** @var Browser|null $browser */
