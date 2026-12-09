@@ -250,6 +250,7 @@ Entry point mirroring Playwright: Playwright::chromium()->launch().
 | `isDetached(): bool` | Same as [Playwright](https://playwright.dev/docs/api/class-frame#frame-isdetached) |
 | `parentFrame(): ?Frame` | Same as [Playwright](https://playwright.dev/docs/api/class-frame#frame-parentframe) |
 | `childFrames(): array` | Same as [Playwright](https://playwright.dev/docs/api/class-frame#frame-childframes) |
+| `adoptToMain(string $objectId): string` | Same as [Playwright](https://playwright.dev/docs/api/class-frame#frame-adopttomain) |
 | `goto(string $url, array $options = []): ?Response` | options: waitUntil (load\|domcontentloaded\|networkidle\|commit), timeout (ms), referer ([Playwright](https://playwright.dev/docs/api/class-frame#frame-goto)) |
 | `expectNavigation(Closure $action, array $options = []): ?Response` | Run $action and wait for the navigation it triggers. options: waitUntil, timeout, url ([Playwright](https://playwright.dev/docs/api/class-frame#frame-expectnavigation)) |
 | `waitForLoadState(string $state = 'load', array $options = []): void` | state: load \| domcontentloaded \| networkidle ([Playwright](https://playwright.dev/docs/api/class-frame#frame-waitforloadstate)) |

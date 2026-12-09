@@ -72,10 +72,14 @@ final class Mouse
         $count = (int)($options['clickCount'] ?? 1);
         $delay = (float)($options['delay'] ?? 0);
         $b = (string)($options['button'] ?? 'left');
-        $this->move($x, $y);
         if ($delay <= 0) {
-            // pipeline press/release pairs: one round trip for the whole click
-            $calls = [];
+            // pipeline move + press/release pairs like Playwright: one round trip for the whole click
+            $this->x = $x;
+            $this->y = $y;
+            $calls = [['Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved', 'x' => $x, 'y' => $y, 'button' => $this->button,
+                'buttons' => $this->buttons, 'modifiers' => $this->keyboard->modifiers(),
+            ]]];
             for ($i = 1; $i <= $count; $i++) {
                 foreach (['mousePressed', 'mouseReleased'] as $type) {
                     $calls[] = ['Input.dispatchMouseEvent', [
@@ -88,6 +92,7 @@ final class Mouse
             $this->page->sendMany($calls);
             return;
         }
+        $this->move($x, $y);
         for ($i = 1; $i <= $count; $i++) {
             $this->down(['button' => $b, 'clickCount' => $i]);
             $this->page->waitForTimeout($delay);

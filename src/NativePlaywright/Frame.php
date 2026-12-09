@@ -222,6 +222,25 @@ final class Frame
     }
 
     /** @internal Move an element from the utility world into the main world; returns the new objectId. */
+    /**
+     * @internal Adopt several utility-world nodes into the main world in two round trips.
+     * @param list<string> $objectIds
+     * @return list<string>
+     */
+    public function adoptManyToMain(array $objectIds): array
+    {
+        if ($objectIds === []) {
+            return [];
+        }
+        $nodes = $this->page->sendManyOn($this->session(), array_map(static fn(string $id): array => ['DOM.describeNode', ['objectId' => $id]], $objectIds));
+        foreach ($objectIds as $id) {
+            $this->releaseObject($id);
+        }
+        $ctx = $this->mainContextId();
+        $resolved = $this->page->sendManyOn($this->session(), array_map(static fn(array $n): array => ['DOM.resolveNode', ['backendNodeId' => $n['node']['backendNodeId'], 'executionContextId' => $ctx]], $nodes));
+        return array_map(static fn(array $r): string => (string)$r['object']['objectId'], $resolved);
+    }
+
     public function adoptToMain(string $objectId): string
     {
         $node = (array)($this->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);

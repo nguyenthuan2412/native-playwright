@@ -54,6 +54,14 @@ abstract class Transport
         return $w;
     }
 
+    /** Send without waiting for the response (it is dropped on arrival). For commands whose result and errors don't matter. */
+    public function notify(string $method, array $params = [], string $sessionId = ''): void
+    {
+        if (!$this->closed) {
+            $this->conn->send($method, $params, $sessionId);
+        }
+    }
+
     public function call(string $method, array $params = [], string $sessionId = '', float $timeout = 0.0): array
     {
         $w = $this->sendAsync($method, $params, $sessionId);

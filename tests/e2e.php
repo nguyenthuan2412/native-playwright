@@ -904,6 +904,29 @@ function suite(): void
     });
 
 
+    check('HAR: entries without a response replay as failures, never hang', function () use ($browser) {
+        $f = sys_get_temp_dir() . '/np-har-noresp-' . getmypid() . '.har';
+        $entry = fn(string $url, int $status, string $text) => ['startedDateTime' => '2026-01-01T00:00:00.000Z', 'time' => 1,
+            'request' => ['method' => 'GET', 'url' => $url, 'httpVersion' => 'HTTP/1.1', 'headers' => [], 'queryString' => [], 'cookies' => [], 'headersSize' => -1, 'bodySize' => 0],
+            'response' => ['status' => $status, 'statusText' => '', 'httpVersion' => 'HTTP/1.1', 'headers' => [['name' => 'Content-Type', 'value' => 'text/plain']], 'cookies' => [],
+                'content' => ['size' => strlen($text), 'mimeType' => 'text/plain', 'text' => $text], 'redirectURL' => '', 'headersSize' => -1, 'bodySize' => -1],
+            'cache' => [], 'timings' => ['send' => 0, 'wait' => 0, 'receive' => 0]];
+        file_put_contents($f, json_encode(['log' => ['version' => '1.2', 'creator' => ['name' => 't', 'version' => '1'], 'pages' => [], 'entries' => [
+            $entry(BASE . '/har-ok.txt', 200, 'from har'), $entry(BASE . '/har-pending.txt', 0, ''),
+        ]]]));
+        $c = $browser->newContext(['baseURL' => BASE]);
+        try {
+            $c->routeFromHAR($f, ['url' => '**/har-*.txt']);
+            $p = $c->newPage();
+            $p->goto('/index.html');
+            eq($p->evaluate('() => fetch("/har-ok.txt").then(r => r.text())'), 'from har');
+            eq($p->evaluate('() => fetch("/har-pending.txt").then(() => "loaded", () => "failed")'), 'failed');
+        } finally {
+            $c->close();
+            @unlink($f);
+        }
+    });
+
     check('HAR: record, replay, update, zip', function () use ($browser) {
         $dir = sys_get_temp_dir() . '/np-har-' . getmypid();
         @mkdir($dir);

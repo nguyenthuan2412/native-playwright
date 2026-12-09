@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 EXT=${EXT:-$PWD/ext/modules/native_playwright.so}
 PHP=${PHP:-php}
 OUT=${OUT:-$(mktemp -d)}
+mkdir -p "$OUT"
 $PHP -S 127.0.0.1:8011 -t tests/www >/dev/null 2>&1 &
 WWW=$!
 trap 'kill $WWW 2>/dev/null' EXIT

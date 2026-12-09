@@ -266,6 +266,11 @@ final class Har
                 return;
             }
             $resp = (array)$best['response'];
+            $status = (int)($resp['status'] ?? 0);
+            if ($status < 100 || $status > 999) {
+                $route->abort(); // recorded without a response (failed, or still pending when the HAR was written)
+                return;
+            }
             $c = (array)($resp['content'] ?? []);
             $body = '';
             if (isset($c['_file'])) {
@@ -281,7 +286,7 @@ final class Har
                 }
                 $headers[$k] = isset($headers[$k]) ? $headers[$k] . "\n" . $h['value'] : (string)$h['value'];
             }
-            $route->fulfill(['status' => (int)$resp['status'], 'headers' => $headers, 'body' => $body]);
+            $route->fulfill(['status' => $status, 'headers' => $headers, 'body' => $body]);
         };
     }
 }

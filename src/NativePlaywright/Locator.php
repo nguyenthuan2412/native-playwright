@@ -944,15 +944,16 @@ final class Locator
         $page = $f->page();
         $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);
         $props = (array)($f->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
-        $out = [];
+        $isolated = [];
         foreach ($props as $p) {
             if (is_numeric($p['name'] ?? '') && isset($p['value']['objectId'])) {
-                $out[(int)$p['name']] = new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $f->adoptToMain((string)$p['value']['objectId'])]);
+                $isolated[(int)$p['name']] = (string)$p['value']['objectId'];
             }
         }
+        ksort($isolated);
         $f->releaseObject((string)$arr['objectId']);
-        ksort($out);
-        return array_values($out);
+        return array_map(static fn(string $id): ElementHandle => new ElementHandle($f, ['type' => 'object', 'subtype' => 'node', 'objectId' => $id]),
+            $f->adoptManyToMain(array_values($isolated)));
     }
 
     /** Run $js with the array of all matching elements. */
@@ -967,15 +968,18 @@ final class Locator
         $arr = $f->utilCall('__pwlite.query(' . self::js($sel) . ')', false);
         $props = (array)($f->send('Runtime.getProperties', ['objectId' => $arr['objectId'], 'ownProperties' => true])['result'] ?? []);
         $args = [['value' => $arg]];
-        $ids = [];
+        $isolated = [];
         foreach ($props as $p) {
             if (is_numeric($p['name'] ?? '') && isset($p['value']['objectId'])) {
-                $id = $f->adoptToMain((string)$p['value']['objectId']);
-                $args[] = ['objectId' => $id];
-                $ids[] = $id;
+                $isolated[(int)$p['name']] = (string)$p['value']['objectId'];
             }
         }
+        ksort($isolated);
         $f->releaseObject((string)$arr['objectId']);
+        $ids = $f->adoptManyToMain(array_values($isolated));
+        foreach ($ids as $id) {
+            $args[] = ['objectId' => $id];
+        }
         $fn = 'function(arg, ...els) { return (' . $js . ')(els, arg); }';
         $v = $f->callFunction($fn, $args, '', $f->mainContextId());
         foreach ($ids as $id) {

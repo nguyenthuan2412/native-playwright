@@ -135,11 +135,16 @@ final class Route
             $headers['content-length'] = (string)strlen($body);
         }
         $status = (int)($options['status'] ?? 200);
-        $this->page->sendOn($this->session, 'Fetch.fulfillRequest', [
-            'requestId' => $this->interceptId,
-            'responseCode' => $status,
-            'responseHeaders' => Util::headersArray($headers),
-            'body' => base64_encode($body),
-        ]);
+        try {
+            $this->page->sendOn($this->session, 'Fetch.fulfillRequest', [
+                'requestId' => $this->interceptId,
+                'responseCode' => $status,
+                'responseHeaders' => Util::headersArray($headers),
+                'body' => base64_encode($body),
+            ]);
+        } catch (\Throwable $e) {
+            $this->handled = false; // Chromium refused it: the request is still paused, let the caller resolve it
+            throw $e;
+        }
     }
 }

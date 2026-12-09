@@ -105,10 +105,14 @@ final class Page
     /** @internal */
     public function releaseObject(string $objectId, string $session = ''): void
     {
-        try {
-            $this->sendOn($session, 'Runtime.releaseObject', ['objectId' => $objectId]);
-        } catch (Exception $e) {
-        }
+        // no round trip: nothing depends on the result, and a stale id only makes Chromium reply with an error
+        $this->t->notify('Runtime.releaseObject', ['objectId' => $objectId], $session !== '' ? $session : $this->sessionId);
+    }
+
+    /** @internal pipelined calls on a specific session */
+    public function sendManyOn(string $session, array $calls, bool $ignoreErrors = false): array
+    {
+        return $this->t->callMany($calls, $session !== '' ? $session : $this->sessionId, $ignoreErrors);
     }
 
     /** @internal */

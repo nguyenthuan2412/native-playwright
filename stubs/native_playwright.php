@@ -232,6 +232,9 @@ namespace NativePlaywright {
 
         public function sendAsync(string $method, array $params = [], string $sessionId = ''): Waiter {}
 
+        /** Send without waiting for the response (it is dropped on arrival). For commands whose result and errors don't matter. */
+        public function notify(string $method, array $params = [], string $sessionId = ''): void {}
+
         public function call(string $method, array $params = [], string $sessionId = '', float $timeout = 0.0): array {}
 
         /**
@@ -1303,6 +1306,13 @@ namespace NativePlaywright {
         public function mainContextId(): int {}
 
         /** @internal Move an element from the utility world into the main world; returns the new objectId. */
+        /**
+         * @internal Adopt several utility-world nodes into the main world in two round trips.
+         * @param list<string> $objectIds
+         * @return list<string>
+         */
+        public function adoptManyToMain(array $objectIds): array {}
+
         public function adoptToMain(string $objectId): string {}
 
         /** @internal [x, y] of this frame's viewport inside the main frame's viewport. */
@@ -2729,6 +2739,9 @@ namespace NativePlaywright {
 
         /** @internal */
         public function releaseObject(string $objectId, string $session = ''): void {}
+
+        /** @internal pipelined calls on a specific session */
+        public function sendManyOn(string $session, array $calls, bool $ignoreErrors = false): array {}
 
         /** @internal */
         public function callOn(string $objectId, string $fn): mixed {}
