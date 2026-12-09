@@ -11342,7 +11342,7 @@ static const char np_src_51[] =
     "            '-analyzeduration', '0', '-c:v', 'mjpeg', '-i', 'pipe:0', '-y', '-an', '-r', (string)self::FPS, '-c:v', 'vp8', '-qmin', '0',\n"
     "            '-qmax', '50', '-crf', '8', '-deadline', 'realtime', '-speed', '8', '-b:v', '1M', '-threads', '1',\n"
     "            '-vf', \"pad=$w:$h:0:0:gray,crop=$w:$h:0:0\", $path];\n"
-    "        $proc = proc_open($cmd, [0 => ['pipe', 'w'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);\n"
+    "        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);\n"
     "        if (!is_resource($proc)) {\n"
     "            throw new Exception('Cannot start ffmpeg for video recording');\n"
     "        }\n"

@@ -3,7 +3,7 @@
 ARG PHP_TAG=8.5-cli
 FROM php:${PHP_TAG}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell fonts-liberation procps \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell fonts-liberation procps ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 # newest Swoole that supports this PHP version
 RUN for v in "" 6.0.2 5.1.8; do \

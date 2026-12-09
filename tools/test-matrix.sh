@@ -8,7 +8,9 @@ for tag in "$@"; do
     B=$(mktemp -d); cp -R /src/ext/. $B; cd $B
     phpize >/dev/null 2>&1 && ./configure >/dev/null 2>&1 && make -j4 >make.log 2>&1 || { echo "BUILD FAILED"; grep -m5 "error" make.log; exit 1; }
     W=$(mktemp -d); cp -R /src/tests $W/; cd $W
-    php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 & php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 & sleep 1
+    PHP_CLI_SERVER_WORKERS=6 php -S 127.0.0.1:8001 -t tests/www >/dev/null 2>&1 & php -S 127.0.0.1:8002 -t tests/www >/dev/null 2>&1 &
+    php tests/ws-server.php 127.0.0.1:8003 >/dev/null 2>&1 & sleep 1
+    export EXT=$B/modules/native_playwright.so
     X="php -d extension=$B/modules/native_playwright.so"
     $X tests/e2e.php > b.txt 2>&1; rb=$?
     sw="no-swoole"; rs=0

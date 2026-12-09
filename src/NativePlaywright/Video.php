@@ -33,7 +33,7 @@ final class Video
             '-analyzeduration', '0', '-c:v', 'mjpeg', '-i', 'pipe:0', '-y', '-an', '-r', (string)self::FPS, '-c:v', 'vp8', '-qmin', '0',
             '-qmax', '50', '-crf', '8', '-deadline', 'realtime', '-speed', '8', '-b:v', '1M', '-threads', '1',
             '-vf', "pad=$w:$h:0:0:gray,crop=$w:$h:0:0", $path];
-        $proc = proc_open($cmd, [0 => ['pipe', 'w'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
         if (!is_resource($proc)) {
             throw new Exception('Cannot start ffmpeg for video recording');
         }
