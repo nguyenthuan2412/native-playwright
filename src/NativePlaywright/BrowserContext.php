@@ -36,6 +36,7 @@ final class BrowserContext
         $this->offline = (bool)($options['offline'] ?? false);
     }
 
+    /** @internal */
     public function initialize(): void
     {
         $o = $this->options;
@@ -94,11 +95,13 @@ final class BrowserContext
         return $this->defaultTimeoutMs / 1000;
     }
 
+    /** @internal */
     public function id(): string
     {
         return $this->id;
     }
 
+    /** @internal */
     public function options(): array
     {
         return $this->options;
@@ -109,16 +112,19 @@ final class BrowserContext
         return $this->browser;
     }
 
+    /** @internal */
     public function baseURL(): string
     {
         return (string)($this->options['baseURL'] ?? '');
     }
 
+    /** @internal */
     public function defaultTimeoutMs(): float
     {
         return $this->defaultTimeoutMs;
     }
 
+    /** @internal */
     public function defaultNavigationTimeoutMs(): float
     {
         return $this->defaultNavigationTimeoutMs ?? $this->defaultTimeoutMs;
@@ -134,11 +140,13 @@ final class BrowserContext
         $this->defaultNavigationTimeoutMs = $ms;
     }
 
+    /** @internal */
     public function hasListeners(string $event): bool
     {
         return $this->listenerCount($event) > 0;
     }
 
+    /** @internal */
     public function emitFromPage(string $event, mixed $arg): void
     {
         $this->emit($event, $arg);
@@ -315,22 +323,26 @@ final class BrowserContext
         return array_values($this->pages);
     }
 
+    /** @internal */
     public function didCreatePage(Page $page): void
     {
         $this->pages[$page->targetId] = $page;
         $this->emit('page', $page);
     }
 
+    /** @internal */
     public function pageClosed(Page $page): void
     {
         unset($this->pages[$page->targetId]);
     }
 
+    /** @internal */
     public function setOwner(Page $page): void
     {
         $this->owner = $page;
     }
 
+    /** @internal */
     public function ownedBy(Page $page): bool
     {
         return $this->owner === $page;
@@ -521,6 +533,7 @@ final class BrowserContext
         $this->browser->send('Browser.resetPermissions', $this->ctxParam());
     }
 
+    /** @internal */
     public function geolocation(): ?array
     {
         return $this->geolocation;
@@ -535,6 +548,7 @@ final class BrowserContext
         }
     }
 
+    /** @internal */
     public function extraHTTPHeaders(): array
     {
         return $this->extraHeaders;
@@ -548,6 +562,7 @@ final class BrowserContext
         }
     }
 
+    /** @internal */
     public function isOffline(): bool
     {
         return $this->offline;
@@ -561,6 +576,7 @@ final class BrowserContext
         }
     }
 
+    /** @internal */
     public function httpCredentials(): ?array
     {
         return isset($this->options['httpCredentials']) ? (array)$this->options['httpCredentials'] : null;
@@ -568,6 +584,7 @@ final class BrowserContext
 
     // ------------------------------------------------------------ scripts, bindings, routes
 
+    /** @internal */
     public static function scriptSource(string|array $script, mixed $arg = null): string
     {
         if (is_array($script)) {
@@ -582,7 +599,7 @@ final class BrowserContext
         return $script;
     }
 
-    /** @return list<string> */
+    /** @internal @return list<string> */
     public function initScripts(): array
     {
         return $this->initScripts;
@@ -597,12 +614,13 @@ final class BrowserContext
         }
     }
 
-    /** @return list<string> */
+    /** @internal @return list<string> */
     public function bindingNames(): array
     {
         return array_keys($this->bindings);
     }
 
+    /** @internal */
     public function binding(string $name): ?\Closure
     {
         return $this->bindings[$name] ?? null;
@@ -621,12 +639,13 @@ final class BrowserContext
         $this->exposeBinding($name, static fn(array $source, mixed ...$args): mixed => $fn(...$args));
     }
 
+    /** @internal */
     public function hasRoutes(): bool
     {
         return $this->routes !== [];
     }
 
-    /** @return list<RouteHandler> */
+    /** @internal @return list<RouteHandler> */
     public function routeHandlers(): array
     {
         return $this->routes;
@@ -661,6 +680,7 @@ final class BrowserContext
         return $page->newCDPSession();
     }
 
+    /** @internal */
     public function downloadDir(): string
     {
         return $this->downloadDir;

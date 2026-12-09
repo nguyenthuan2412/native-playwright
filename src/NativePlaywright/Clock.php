@@ -24,6 +24,7 @@ final class Clock
     {
     }
 
+    /** @internal */
     public static function toMillis(int|float|string|\DateTimeInterface $t): float
     {
         if ($t instanceof \DateTimeInterface) {
@@ -41,6 +42,7 @@ final class Clock
         return (float)$ts * 1000 + $ms;
     }
 
+    /** @internal */
     public static function toDuration(int|float|string $d): float
     {
         if (is_int($d) || is_float($d)) {

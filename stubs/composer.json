@@ -1,0 +1,11 @@
+{
+    "name": "nguyenthuan2412/native-playwright-stubs",
+    "description": "IDE and static-analysis stubs for the native_playwright PHP extension (Playwright for PHP without Node.js)",
+    "type": "library",
+    "license": "Apache-2.0",
+    "keywords": ["playwright", "stubs", "ide", "phpstan", "psalm", "chromium", "browser-automation"],
+    "homepage": "https://github.com/nguyenthuan2412/native-playwright",
+    "require": {
+        "php": ">=8.1"
+    }
+}

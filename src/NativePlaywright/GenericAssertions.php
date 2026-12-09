@@ -53,6 +53,7 @@ final class GenericAssertions extends Assertions
         $this->failWith($matcher, $expected, $value, $timeout, false);
     }
 
+    /** @internal */
     public static function deepEqual(mixed $a, mixed $b, bool $strict): bool
     {
         if (is_array($a) && is_array($b)) {

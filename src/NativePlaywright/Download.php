@@ -18,6 +18,7 @@ final class Download
     ) {
     }
 
+    /** @internal */
     public function guid(): string
     {
         return $this->guid;

@@ -188,7 +188,7 @@ function getRole(el) {
   return implicitRole(el);
 }
 const NAME_FROM_CONTENT = new Set(['button', 'cell', 'checkbox', 'columnheader', 'gridcell', 'heading', 'link', 'menuitem',
-  'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'row', 'rowheader', 'switch', 'tab', 'tooltip', 'treeitem', 'listitem', 'term']);
+  'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'row', 'rowheader', 'switch', 'tab', 'tooltip', 'treeitem']);
 function textAlt(n) {
   let t = '';
   for (let c = n.firstChild; c; c = c.nextSibling) {
@@ -652,10 +652,16 @@ function ariaRender(nodes, depth) {
     for (const p of ['checked', 'disabled', 'expanded', 'level', 'pressed', 'selected']) {
       if (n[p] === true) line += ` [${p}]`; else if (n[p] !== undefined) line += ` [${p}=${n[p]}]`;
     }
-    if (!n.children.length && n.text && n.text !== n.name) line += ': ' + JSON.stringify(n.text);
+    if (!n.children.length && n.text && n.text !== n.name) line += ': ' + yamlValue(n.text);
     s += line + (n.children.length ? ':' : '') + '\n' + ariaRender(n.children, depth + 1);
   }
   return s;
+}
+// like Playwright's yamlEscapeValueIfNeeded: plain text unless YAML would read it differently
+function yamlValue(s) {
+  const plain = s.length && !/^[\s\-+?:,\[\]{}#&*!|>'"%@`]/.test(s) && !/[:]\s|\s#|[:\s]$|\n/.test(s)
+    && !/^(true|false|null|~|yes|no|on|off)$/i.test(s) && !/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s);
+  return plain ? s : JSON.stringify(s);
 }
 function parseAriaValue(s) {
   s = s.trim();

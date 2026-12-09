@@ -15,6 +15,8 @@ jobs:
           coverage: none
       - name: ext/library.h matches src/
         run: php tools/gen-library.php && git diff --exit-code ext/library.h
+      - name: stubs/ matches src/ and loads as plain PHP
+        run: php tools/gen-stubs.php && git diff --exit-code stubs/ && php -n -r 'require "stubs/native_playwright.php";'
 
   test:
     name: PHP ${{ matrix.php }} ${{ matrix.ts }}

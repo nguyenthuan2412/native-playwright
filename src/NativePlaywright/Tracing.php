@@ -39,11 +39,13 @@ final class Tracing
     {
     }
 
+    /** @internal */
     public static function now(): float
     {
         return hrtime(true) / 1e6;
     }
 
+    /** @internal */
     public static function pageId(Page $page): string
     {
         return 'page@' . spl_object_id($page);
@@ -171,7 +173,7 @@ final class Tracing
             'pageId' => self::pageId($page),
             'messageType' => $m->type(),
             'text' => $m->text(),
-            'args' => array_map(static fn($v): array => ['preview' => is_scalar($v) ? (string)$v : (string)json_encode($v), 'value' => $v], $m->args()),
+            'args' => array_map(static fn($v): array => ['preview' => is_scalar($v) ? (string)$v : (string)json_encode($v), 'value' => $v], $m->values()),
             'location' => $m->location(),
         ];
     }

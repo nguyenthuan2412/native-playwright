@@ -41,6 +41,7 @@ final class Browser
         return (new BrowserType())->launch($options);
     }
 
+    /** @internal */
     public function initialize(float $timeout): void
     {
         $r = $this->t->callMany([
@@ -61,16 +62,19 @@ final class Browser
         return 30.0;
     }
 
+    /** @internal */
     public function launchOption(string $name): mixed
     {
         return $this->launchOptions[$name] ?? null;
     }
 
+    /** @internal */
     public function slowMo(): float
     {
         return (float)($this->launchOptions['slowMo'] ?? 0);
     }
 
+    /** @internal */
     public function defaultUserAgent(): string
     {
         return $this->userAgent;
@@ -82,6 +86,7 @@ final class Browser
         return $this->t->call($method, $params, '', 30.0);
     }
 
+    /** @internal */
     public function connection(): CdpConnection
     {
         return $this->conn;
@@ -154,6 +159,7 @@ final class Browser
         }
     }
 
+    /** @internal */
     public function useDefaultContext(array $options): BrowserContext
     {
         $this->defaultContext = new BrowserContext($this, $this->t, '', $options, true);
@@ -161,6 +167,7 @@ final class Browser
         return $this->defaultContext;
     }
 
+    /** @internal */
     public function createPage(BrowserContext $ctx): Page
     {
         $p = ['url' => 'about:blank'];
@@ -181,6 +188,7 @@ final class Browser
         }
     }
 
+    /** @internal */
     public function contextClosed(BrowserContext $ctx): void
     {
         unset($this->contexts[$ctx->id()]);
@@ -188,6 +196,7 @@ final class Browser
 
     // ------------------------------------------------------------ protocol events
 
+    /** @internal */
     public function onProtocolEvent(string $method, array $p): void
     {
         switch ($method) {
@@ -271,6 +280,7 @@ final class Browser
         return null;
     }
 
+    /** @internal */
     public function attachPage(string $sid, array $info): void
     {
         $cid = (string)($info['browserContextId'] ?? '');
@@ -319,6 +329,7 @@ final class Browser
 
     // ------------------------------------------------------------ close
 
+    /** @internal */
     public function didDisconnect(): void
     {
         if ($this->closed) {

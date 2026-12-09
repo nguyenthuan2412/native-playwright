@@ -6,8 +6,9 @@ VERSION  = $(shell sed -n 's/^\#define PHP_NATIVE_PLAYWRIGHT_VERSION "\(.*\)"/\1
 
 .PHONY: library package test matrix shell
 
-library:          ## embed src/NativePlaywright/*.php into ext/library.h
+library:          ## embed src/NativePlaywright/*.php into ext/library.h, regenerate stubs/
 	php tools/gen-library.php
+	php tools/gen-stubs.php
 
 package: library  ## regenerate ext/package.xml (PECL)
 	php tools/package-xml.php ext $(VERSION)

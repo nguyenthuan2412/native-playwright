@@ -14,6 +14,7 @@ final class Keyboard
     {
     }
 
+    /** @internal */
     public function modifiers(): int
     {
         return $this->modifiers;

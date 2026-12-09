@@ -101,6 +101,7 @@ final class Frame
         return $out;
     }
 
+    /** @internal */
     public function resetContexts(): void
     {
         $this->mainContext = 0;
@@ -108,6 +109,7 @@ final class Frame
         $this->injectedContext = 0;
     }
 
+    /** @internal */
     public function contextDestroyed(int $id): void
     {
         if ($this->mainContext === $id) {
@@ -119,6 +121,7 @@ final class Frame
         }
     }
 
+    /** @internal */
     public static function isContextLost(string $msg): bool
     {
         return str_contains($msg, 'Cannot find context')
@@ -156,7 +159,7 @@ final class Frame
         return $ctx;
     }
 
-    /** Evaluate in the utility world; returns the CDP RemoteObject. Retries across navigations. */
+    /** @internal Evaluate in the utility world; returns the CDP RemoteObject. Retries across navigations. */
     public function utilCall(string $expression, bool $byValue = true): array
     {
         for ($attempt = 0; ; $attempt++) {
@@ -188,6 +191,7 @@ final class Frame
         }
     }
 
+    /** @internal */
     public function utilValue(string $expression): mixed
     {
         return Util::remoteValue($this->utilCall($expression, true));
@@ -207,6 +211,7 @@ final class Frame
         return (string)$r['object']['objectId'];
     }
 
+    /** @internal */
     public function mainContextId(): int
     {
         if ($this->mainContext === 0) {
@@ -216,7 +221,7 @@ final class Frame
         return $this->mainContext;
     }
 
-    /** Move an element from the utility world into the main world; returns the new objectId. */
+    /** @internal Move an element from the utility world into the main world; returns the new objectId. */
     public function adoptToMain(string $objectId): string
     {
         $node = (array)($this->send('DOM.describeNode', ['objectId' => $objectId])['node'] ?? []);
@@ -225,7 +230,7 @@ final class Frame
         return (string)$r['object']['objectId'];
     }
 
-    /** [x, y] of this frame's viewport inside the main frame's viewport. */
+    /** @internal [x, y] of this frame's viewport inside the main frame's viewport. */
     public function offset(): array
     {
         if ($this->parentId === '') {
@@ -267,6 +272,7 @@ final class Frame
         };
     }
 
+    /** @internal */
     public function lifecycleReached(string $loaderId, string $event): bool
     {
         if ($this->loaderId !== $loaderId) {

@@ -16,6 +16,7 @@ final class Locator
     {
     }
 
+    /** @internal */
     public function selector(): string
     {
         return $this->selector;
@@ -33,6 +34,7 @@ final class Locator
 
     // ------------------------------------------------------------ building
 
+    /** @internal */
     public static function escapeText(string $text, bool $exact): string
     {
         if (Util::isRegex($text)) {
@@ -41,7 +43,7 @@ final class Locator
         return json_encode($text, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . ($exact ? 's' : 'i');
     }
 
-    /** PHP PCRE string ("/x/i", "#x#") -> JS regex literal */
+    /** @internal PHP PCRE string ("/x/i", "#x#") -> JS regex literal */
     public static function jsRegex(string $re): string
     {
         $d = $re[0];
@@ -54,21 +56,25 @@ final class Locator
         return '/' . $body . '/' . $flags;
     }
 
+    /** @internal */
     public static function byText(string $text, bool $exact = false): string
     {
         return 'internal:text=' . self::escapeText($text, $exact);
     }
 
+    /** @internal */
     public static function byLabel(string $text, bool $exact = false): string
     {
         return 'internal:label=' . self::escapeText($text, $exact);
     }
 
+    /** @internal */
     public static function byAttr(string $attr, string $text, bool $exact = false): string
     {
         return 'internal:attr=[' . $attr . '=' . self::escapeText($text, $exact) . ']';
     }
 
+    /** @internal */
     public static function byTestId(string $id): string
     {
         if (Util::isRegex($id)) {
@@ -77,7 +83,7 @@ final class Locator
         return 'internal:testid=[' . self::$testIdAttribute . '=' . json_encode($id, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . 's]';
     }
 
-    /** options: name, exact, checked, disabled, expanded, includeHidden, level, pressed, selected */
+    /** @internal options: name, exact, checked, disabled, expanded, includeHidden, level, pressed, selected */
     public static function byRole(string $role, array $options = []): string
     {
         $s = 'internal:role=' . $role;
@@ -253,6 +259,7 @@ final class Locator
         return [$frame, $last];
     }
 
+    /** @internal */
     public static function js(mixed $v): string
     {
         return (string)json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
@@ -638,7 +645,7 @@ final class Locator
         }, true);
     }
 
-    /** @return list<string> absolute paths */
+    /** @internal @return list<string> absolute paths */
     public static function materializeFiles(string|array $files): array
     {
         $list = is_string($files) ? [$files] : (isset($files['name']) || isset($files['buffer']) ? [$files] : $files);

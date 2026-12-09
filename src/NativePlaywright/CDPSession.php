@@ -6,6 +6,7 @@ final class CDPSession
 {
     /** @var array<int, int> */
     private array $subs = [];
+    private bool $detached = false;
 
     public function __construct(private Transport $t, private string $sessionId, private float $timeout)
     {
@@ -13,6 +14,9 @@ final class CDPSession
 
     public function send(string $method, array $params = []): array
     {
+        if ($this->detached) {
+            throw new Exception("CDPSession.send: Session already detached ($method)");
+        }
         return $this->t->call($method, $params, $this->sessionId, $this->timeout);
     }
 
@@ -29,8 +33,13 @@ final class CDPSession
         });
     }
 
+    /** Stop listening and refuse further send() calls. */
     public function detach(): void
     {
+        if ($this->detached) {
+            throw new Exception('CDPSession.detach: Session already detached');
+        }
+        $this->detached = true;
         foreach ($this->subs as $id) {
             $this->t->off($this->sessionId, $id);
         }

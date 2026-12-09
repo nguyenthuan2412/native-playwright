@@ -95,12 +95,13 @@ final class Page
         return $this->t->call($method, $params, $session !== '' ? $session : $this->sessionId, $timeout ?? $this->timeoutSeconds([]));
     }
 
-    /** @param list<array{0:string,1?:array}> $calls */
+    /** @internal @param list<array{0:string,1?:array}> $calls */
     public function sendMany(array $calls): array
     {
         return $this->t->callMany($calls, $this->sessionId);
     }
 
+    /** @internal */
     public function releaseObject(string $objectId, string $session = ''): void
     {
         try {
@@ -109,12 +110,13 @@ final class Page
         }
     }
 
+    /** @internal */
     public function callOn(string $objectId, string $fn): mixed
     {
         return $this->callFunction($fn, [], $objectId);
     }
 
-    /** Runtime.callFunctionOn with returnByValue; target is $objectId or execution context $contextId. */
+    /** @internal Runtime.callFunctionOn with returnByValue; target is $objectId or execution context $contextId. */
     public function callFunction(string $fn, array $args, string $objectId = '', int $contextId = 0, string $session = ''): mixed
     {
         $wrapped = 'async function (...a) { return (' . Util::SERIALIZER . ')(await (' . $fn . ').apply(this, a)); }';
@@ -163,7 +165,7 @@ final class Page
         return new JSHandle($frame, $remote);
     }
 
-    /** Seconds; options['timeout'] in ms (0 = no timeout). */
+    /** @internal Seconds; options['timeout'] in ms (0 = no timeout). */
     public function timeoutSeconds(array $options = []): float
     {
         if (isset($options['timeout'])) {
@@ -172,6 +174,7 @@ final class Page
         return ($this->defaultTimeout ?? $this->context->defaultTimeoutMs()) / 1000;
     }
 
+    /** @internal */
     public function navigationTimeoutSeconds(array $options = []): float
     {
         if (isset($options['timeout'])) {
@@ -190,7 +193,7 @@ final class Page
         $this->defaultNavigationTimeout = $ms;
     }
 
-    /** Wait until $cond() is true, re-checking on every page event. $timeout in seconds (0 = none). */
+    /** @internal Wait until $cond() is true, re-checking on every page event. $timeout in seconds (0 = none). */
     public function waitForCondition(\Closure $cond, float $timeout, string $what): void
     {
         $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
@@ -217,6 +220,7 @@ final class Page
         }
     }
 
+    /** @internal */
     public function poke(): void
     {
         if ($this->pokes === []) {
@@ -229,7 +233,7 @@ final class Page
         }
     }
 
-    /** Hook after input actions (slowMo). */
+    /** @internal Hook after input actions (slowMo). */
     public function afterAction(): void
     {
         $slow = $this->browser->slowMo();
@@ -240,7 +244,7 @@ final class Page
 
     // ------------------------------------------------------------ initialization
 
-    /** Called while the target is paused (waitForDebuggerOnStart). */
+    /** @internal Called while the target is paused (waitForDebuggerOnStart). */
     public function initialize(?array $frameTree = null): void
     {
         $this->initializeSession($this->sessionId, false);
@@ -446,6 +450,7 @@ final class Page
 
     // ------------------------------------------------------------ protocol events
 
+    /** @internal */
     public function onProtocolEvent(string $method, array $p, string $session = ''): void
     {
         if ($session === '') {
@@ -561,7 +566,7 @@ final class Page
                 }
                 break;
             case 'Runtime.consoleAPICalled':
-                $this->onConsole($p);
+                $this->onConsole($p, $session);
                 break;
             case 'Runtime.exceptionThrown':
                 $d = (array)$p['exceptionDetails'];
@@ -741,14 +746,22 @@ final class Page
         $this->context->emitFromPage($event, $arg);
     }
 
-    private function onConsole(array $p): void
+    private function onConsole(array $p, string $session): void
     {
         $cid = (int)($p['executionContextId'] ?? 0);
+        $owner = null;
         foreach ($this->frames as $f) {
-            if ($f->utilContext === $cid && $cid !== 0) {
+            if ($f->session() !== $session || $cid === 0) {
+                continue;
+            }
+            if ($f->utilContext === $cid) {
                 return;
             }
+            if ($f->mainContext === $cid) {
+                $owner = $f;
+            }
         }
+        $owner ??= $this->mainFrame();
         $texts = [];
         $values = [];
         foreach ((array)($p['args'] ?? []) as $a) {
@@ -769,7 +782,7 @@ final class Page
         $frame0 = (array)($p['stackTrace']['callFrames'][0] ?? []);
         $loc = ['url' => (string)($frame0['url'] ?? ''), 'lineNumber' => (int)($frame0['lineNumber'] ?? 0), 'columnNumber' => (int)($frame0['columnNumber'] ?? 0)];
         $type = (string)$p['type'];
-        $msg = new ConsoleMessage($this, $type === 'warning' ? 'warning' : $type, implode(' ', $texts), $values, $loc);
+        $msg = new ConsoleMessage($this, $type === 'warning' ? 'warning' : $type, implode(' ', $texts), $values, $loc, $owner, array_map(static fn($a): array => (array)$a, (array)($p['args'] ?? [])));
         $this->context->activeTracing()?->onConsole($this, $msg);
         $this->consoleLog[] = $msg;
         if (count($this->consoleLog) > 200) {
@@ -868,6 +881,7 @@ final class Page
         $this->poke();
     }
 
+    /** @internal */
     public function navigationResponse(string $loaderId): ?Response
     {
         $req = $this->navRequests[$loaderId] ?? null;
@@ -889,6 +903,7 @@ final class Page
         return ['patterns' => [['urlPattern' => '*', 'requestStage' => 'Request']], 'handleAuthRequests' => $this->context->httpCredentials() !== null];
     }
 
+    /** @internal */
     public function syncInterception(): void
     {
         $need = $this->needsInterception();
@@ -899,6 +914,7 @@ final class Page
         $this->sendAll($need ? 'Fetch.enable' : 'Fetch.disable', $need ? $this->fetchParams() : []);
     }
 
+    /** @internal */
     public function onRequestPaused(array $p, string $session = ''): void
     {
         $nid = (string)($p['networkId'] ?? $p['requestId']);
@@ -971,6 +987,7 @@ final class Page
 
     // ------------------------------------------------------------ bindings / init scripts
 
+    /** @internal */
     public static function bindingScript(string $name): string
     {
         $n = Locator::js($name);
@@ -992,6 +1009,7 @@ final class Page
         $this->exposeBinding($name, static fn(array $source, mixed ...$args): mixed => $fn(...$args));
     }
 
+    /** @internal */
     public function installBinding(string $name): void
     {
         $src = self::bindingScript($name);
@@ -1258,6 +1276,7 @@ final class Page
     }
 
     /** Playwright Inspector is not available: no-op. */
+    /** No-op: there is no Playwright Inspector without Node; kept for API parity. */
     public function pause(): void
     {
     }
@@ -1316,6 +1335,7 @@ final class Page
 
     // ------------------------------------------------------------ lifecycle
 
+    /** @internal */
     public function didClose(): void
     {
         if ($this->closed) {
@@ -1369,6 +1389,7 @@ final class Page
         }
     }
 
+    /** @internal */
     public function setOpener(?Page $opener): void
     {
         $this->opener = $opener;
@@ -1384,11 +1405,13 @@ final class Page
         return $this->context;
     }
 
+    /** @internal */
     public function emitDownload(Download $d): void
     {
         $this->emit('download', $d);
     }
 
+    /** @internal */
     public function emitPopup(Page $p): void
     {
         $this->emit('popup', $p);
@@ -1422,6 +1445,7 @@ final class Page
         return array_values($this->frames);
     }
 
+    /** @internal */
     public function frameById(string $id): ?Frame
     {
         return $this->frames[$id] ?? null;
@@ -1865,6 +1889,7 @@ final class Page
         $this->applyExtraHeaders();
     }
 
+    /** @internal */
     public function applyExtraHeaders(): void
     {
         $h = array_merge($this->context->extraHTTPHeaders(), $this->extraHeaders);
@@ -1878,7 +1903,7 @@ final class Page
 
     public function requestGC(): void
     {
-        $this->send('HeapProfiler.collectGarbage');
+        $this->send('HeapProfiler.collectGarbage', [], 0); // a full GC can take longer than an action timeout
     }
 
     public function newCDPSession(): CDPSession

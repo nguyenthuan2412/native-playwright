@@ -20,6 +20,7 @@ final class Selectors
 
     private const BUILTIN = ['css', 'text', 'xpath', 'id', 'data-testid', 'data-test-id', 'data-test', 'role', 'nth', 'visible'];
 
+    /** @internal */
     public static function instance(): Selectors
     {
         return self::$instance ??= new Selectors();

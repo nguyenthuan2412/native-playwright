@@ -1184,6 +1184,463 @@ function suite(): void
         }
     });
 
+    // ------------------------------------------------------------ API surface (Milestone 7 coverage)
+
+    check('api: locator and/or/all/getByAltText/getByTitle', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<img alt="Logo" src="data:,"><span title="Tip">t</span><button class="a">A</button><button class="a b">AB</button><i>x</i><i>y</i>');
+            eq($p->getByAltText('Logo')->count(), 1);
+            eq($p->getByTitle('Tip')->textContent(), 't');
+            eq($p->locator('body')->getByTitle('Tip')->count(), 1);
+            eq($p->locator('body')->getByAltText('Logo')->count(), 1);
+            eq($p->locator('button')->and($p->locator('.b'))->textContent(), 'AB');
+            eq($p->locator('span')->or($p->locator('img'))->count(), 2);
+            eq(array_map(fn($l) => $l->textContent(), $p->locator('i')->all()), ['x', 'y']);
+            eq($p->mainFrame()->getByAltText('Logo')->count(), 1);
+            eq($p->mainFrame()->getByTitle('Tip')->count(), 1);
+            $p->setContent('<iframe srcdoc="<img alt=In><b title=T>b</b>"></iframe>');
+            eq($p->frameLocator('iframe')->getByAltText('In')->count(), 1);
+            eq($p->frameLocator('iframe')->getByTitle('T')->textContent(), 'b');
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: locator state + content helpers', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<input id=i value="hello world" onblur="this.dataset.b=1"><input id=ro readonly><button id=d disabled>D</button>'
+                . '<input type=checkbox id=c checked><div id=h><b>bold</b></div><p>one</p><p>two</p><div style="height:3000px"></div><span id=far>far</span>'
+                . '<div id=ev></div><script>ev.addEventListener("custom", e => ev.textContent = e.type + ":" + e.detail)</script>');
+            ok($p->locator('#i')->isEnabled());
+            ok(!$p->locator('#d')->isEnabled());
+            ok($p->locator('#i')->isEditable());
+            ok(!$p->locator('#ro')->isEditable());
+            eq($p->locator('#h')->innerHTML(), '<b>bold</b>');
+            eq($p->locator('p')->allInnerTexts(), ['one', 'two']);
+            $p->locator('#i')->focus();
+            $p->locator('#i')->blur();
+            eq($p->locator('#i')->getAttribute('data-b'), '1');
+            $p->locator('#c')->uncheck();
+            ok(!$p->locator('#c')->isChecked());
+            $p->locator('#c')->setChecked(true);
+            ok($p->locator('#c')->isChecked());
+            $p->locator('#i')->selectText();
+            eq($p->evaluate('() => i.selectionEnd - i.selectionStart'), 11);
+            $p->locator('#far')->scrollIntoViewIfNeeded();
+            ok($p->evaluate('() => window.scrollY') > 0);
+            $p->locator('#ev')->dispatchEvent('custom', ['detail' => 'x']);
+            ok(in_array($p->locator('#ev')->textContent(), ['custom:x', 'custom:undefined'], true), 'custom event dispatched');
+            $p->setContent('<h1>Title</h1><ul><li>A</li></ul>');
+            $snap = $p->locator('body')->ariaSnapshot();
+            ok(str_contains($snap, '- heading "Title" [level=1]'), $snap);
+            ok(str_contains($snap, '- listitem: A'), $snap);
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: frame/page selector helpers', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<div id=a><span class=s>1</span></div><input type=checkbox id=c checked><b id=h>hi</b><input id=ro readonly><button id=d disabled>x</button>'
+                . '<div id=src draggable=true ondragstart="event.dataTransfer.setData(\'t\',\'v\')" style="width:40px;height:40px;background:red">s</div>'
+                . '<div id=dst ondragover="event.preventDefault()" ondrop="this.textContent=\'dropped\'" style="width:40px;height:40px;background:blue">d</div>'
+                . '<div id=ev></div><script>ev.addEventListener("click", () => ev.textContent = "clicked")</script>');
+            eq($p->evalOnSelector('#a', 'el => el.id'), 'a');
+            eq($p->mainFrame()->evalOnSelector('.s', 'el => el.textContent'), '1');
+            $p->uncheck('#c');
+            ok(!$p->isChecked('#c'));
+            $p->setChecked('#c', true);
+            ok($p->mainFrame()->isChecked('#c'));
+            $p->mainFrame()->uncheck('#c');
+            $p->mainFrame()->setChecked('#c', true);
+            eq($p->innerHTML('#h'), 'hi');
+            eq($p->mainFrame()->innerHTML('#h'), 'hi');
+            ok($p->isEnabled('#c') && !$p->isEnabled('#d'));
+            ok($p->mainFrame()->isEnabled('#c'));
+            ok(!$p->isEditable('#ro') && !$p->mainFrame()->isEditable('#ro'));
+            $p->dispatchEvent('#ev', 'click');
+            eq($p->textContent('#ev'), 'clicked');
+            $p->mainFrame()->dispatchEvent('#ev', 'click');
+            $p->dragAndDrop('#src', '#dst');
+            eq($p->textContent('#dst'), 'dropped');
+            $p->evaluate('() => dst.textContent = "d"');
+            $p->mainFrame()->dragAndDrop('#src', '#dst');
+            eq($p->textContent('#dst'), 'dropped');
+            $p->addStyleTag(['content' => '#h { color: rgb(1, 2, 3) }']);
+            eq($p->evaluate('() => getComputedStyle(h).color'), 'rgb(1, 2, 3)');
+            $p->mainFrame()->addStyleTag(['content' => '#h { margin-left: 7px }']);
+            eq($p->evaluate('() => getComputedStyle(h).marginLeft'), '7px');
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: element handle helpers', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<div id=a><span>1</span></div><input type=checkbox id=c checked><input id=t value="abc"><input id=ro readonly><div id=ev></div>'
+                . '<script>ev.addEventListener("ping", () => ev.textContent = "pong")</script>');
+            $a = $p->querySelector('#a');
+            eq($a->evalOnSelector('span', 'el => el.textContent'), '1');
+            eq($a->innerHTML(), '<span>1</span>');
+            $c = $p->querySelector('#c');
+            $c->uncheck();
+            ok(!$c->isChecked());
+            $c->setChecked(true);
+            ok($c->isChecked());
+            ok($c->isEnabled());
+            ok($p->querySelector('#t')->isEditable());
+            ok(!$p->querySelector('#ro')->isEditable());
+            $p->querySelector('#t')->selectText();
+            eq($p->evaluate('() => t.selectionEnd - t.selectionStart'), 3);
+            $p->querySelector('#ev')->dispatchEvent('ping');
+            eq($p->textContent('#ev'), 'pong');
+            $p->querySelector('#ev')->scrollIntoViewIfNeeded();
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: keyboard down/up/insertText, mouse move/down/up', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<input id=i><div id=m style="width:100px;height:100px"></div><script>'
+                . 'window.log = []; ["mousedown","mouseup","mousemove"].forEach(t => m.addEventListener(t, e => log.push(t)));'
+                . 'i.addEventListener("keydown", e => log.push("kd:" + e.key + (e.shiftKey ? "+shift" : "")));</script>');
+            $p->locator('#i')->focus();
+            $p->keyboard->down('Shift');
+            $p->keyboard->press('KeyA');
+            $p->keyboard->up('Shift');
+            $p->keyboard->insertText('héllo');
+            eq($p->inputValue('#i'), 'Ahéllo');
+            ok(in_array('kd:A+shift', $p->evaluate('() => log'), true), json_encode($p->evaluate('() => log')));
+            $box = $p->locator('#m')->boundingBox();
+            $p->mouse->move($box['x'] + 10, $box['y'] + 10, ['steps' => 2]);
+            $p->mouse->down();
+            $p->mouse->up();
+            $log = $p->evaluate('() => log');
+            ok(in_array('mousemove', $log, true) && in_array('mousedown', $log, true) && in_array('mouseup', $log, true), json_encode($log));
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: request/response details', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->goto('/index.html');
+            $req = $p->expectRequest('**/api/echo-request.php', fn() => $p->evaluate('() => fetch("/api/echo-request.php", { method: "POST", headers: { "Content-Type": "application/json", "X-A": "1" }, body: JSON.stringify({ k: 2 }) })'));
+            eq($req->method(), 'POST');
+            eq($req->postData(), '{"k":2}');
+            eq($req->postDataJSON(), ['k' => 2]);
+            eq($req->headerValue('x-a'), '1');
+            eq($req->allHeaders()['x-a'] ?? null, '1');
+            eq($req->resourceType(), 'fetch');
+            ok(!$req->isNavigationRequest());
+            ok($req->page() === $p);
+            eq($req->serviceWorker(), null);
+            $res = $req->response();
+            ok($res !== null);
+            eq($res->statusText(), 'OK');
+            eq($res->headerValue('x-echo'), 'yes');
+            eq($res->headerValues('x-echo'), ['yes']);
+            eq($res->allHeaders()['x-echo'] ?? null, 'yes');
+            ok(!$res->fromServiceWorker());
+            eq($res->serverAddr()['port'] ?? null, 8001);
+            eq($res->securityDetails(), null);
+            eq($res->finished(), null);
+            eq(json_decode($res->body(), true)['method'], 'POST');
+            $t = $req->timing();
+            ok(isset($t['startTime'], $t['responseEnd']), json_encode($t));
+            $s = $req->sizes();
+            ok(($s['requestBodySize'] ?? 0) === 7, json_encode($s));
+            ok($req->failure() === null);
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: redirects, waitForRequest/Response, failure', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $r = $p->goto('/api/redirect.php');
+            $req = $r->request();
+            ok($req->isNavigationRequest());
+            eq($req->resourceType(), 'document');
+            $from = $req->redirectedFrom();
+            ok($from !== null && str_contains($from->url(), '/api/redirect.php'), 'redirectedFrom');
+            ok($from->redirectedTo() === $req, 'redirectedTo');
+            eq($from->response()?->status(), 302);
+            $p->evaluate('() => setTimeout(() => fetch("/api/status.php?code=201"), 50)');
+            $w = $p->waitForRequest('**/status.php?code=201');
+            eq($w->method(), 'GET');
+            $p->evaluate('() => setTimeout(() => fetch("/api/status.php?code=202"), 50)');
+            $rs = $p->waitForResponse(fn($resp) => str_contains($resp->url(), 'code=202'));
+            eq($rs->status(), 202);
+            $failed = $p->expectEvent('requestfailed', fn() => $p->evaluate('() => fetch("http://127.0.0.1:1/x").catch(() => 0)'));
+            ok(is_string($failed->failure()['errorText'] ?? null), json_encode($failed->failure()));
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: route continue/unroute/isHandled', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->goto('/index.html');
+            $handled = null;
+            $h = function (Route $r) use (&$handled) {
+                $r->continue(['headers' => $r->request()->headers() + ['x-test' => 'routed']]);
+                $handled = $r->isHandled();
+            };
+            $p->route('**/echo.php', $h);
+            eq($p->evaluate('() => fetch("/echo.php").then(r => r.json()).then(j => j.x)'), 'routed');
+            eq($handled, true);
+            $p->unroute('**/echo.php', $h);
+            eq($p->evaluate('() => fetch("/echo.php").then(r => r.json()).then(j => j.x)'), '');
+            $ctx2 = $p->context();
+            $ctx2->route('**/echo.php', fn(Route $r) => $r->fulfill(['body' => '{"x":"ctx"}', 'contentType' => 'application/json']));
+            eq($p->evaluate('() => fetch("/echo.php").then(r => r.json()).then(j => j.x)'), 'ctx');
+            $ctx2->unroute('**/echo.php');
+            eq($p->evaluate('() => fetch("/echo.php").then(r => r.json()).then(j => j.x)'), '');
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: extra headers, permissions, geolocation, timeouts', function () use ($browser) {
+        $c = $browser->newContext(['baseURL' => BASE]);
+        try {
+            ok($c->browser() === $browser);
+            ok($browser->browserType()->name() === 'chromium');
+            $c->setExtraHTTPHeaders(['X-Test' => 'ctx']);
+            $p = $c->newPage();
+            ok($p->context() === $c);
+            eq($p->goto('/echo.php') !== null, true);
+            eq(json_decode($p->locator('body')->textContent(), true)['x'], 'ctx');
+            $p->setExtraHTTPHeaders(['X-Test' => 'page']);
+            $p->goto('/echo.php');
+            eq(json_decode($p->locator('body')->textContent(), true)['x'], 'page');
+            $c->grantPermissions(['geolocation']);
+            $c->setGeolocation(['latitude' => 10.5, 'longitude' => 106.7]);
+            eq($p->evaluate('() => new Promise(r => navigator.geolocation.getCurrentPosition(p => r([p.coords.latitude, p.coords.longitude])))'), [10.5, 106.7]);
+            eq($p->evaluate('() => navigator.permissions.query({ name: "geolocation" }).then(s => s.state)'), 'granted');
+            $c->clearPermissions();
+            ok($p->evaluate('() => navigator.permissions.query({ name: "geolocation" }).then(s => s.state)') !== 'granted');
+            $c->setDefaultTimeout(300);
+            $t = microtime(true);
+            try {
+                $p->locator('#nope')->click();
+                ok(false, 'should time out');
+            } catch (TimeoutError $e) {
+                ok(microtime(true) - $t < 2, 'context default timeout applies');
+            }
+            $p->setDefaultTimeout(200);
+            $c->setDefaultNavigationTimeout(5000);
+            $p->setDefaultNavigationTimeout(100); // page setting wins; slow.php takes 300 ms
+            try {
+                $p->goto('/api/slow.php');
+                ok(false, 'navigation should time out');
+            } catch (TimeoutError $e) {
+                ok(true);
+            }
+            eq($p->viewportSize(), ['width' => 1280, 'height' => 720]);
+            $p->bringToFront();
+            $p->requestGC();
+            $p->pause();
+            eq($c->backgroundPages(), []);
+        } finally {
+            $c->close();
+        }
+    });
+
+    check('api: dialog/console/pageerror details', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $d = $p->expectDialog(function () use ($p) {
+                $p->evaluate('() => setTimeout(() => window.res = prompt("Name?", "def"), 0)');
+            });
+            eq($d->type(), 'prompt');
+            eq($d->defaultValue(), 'def');
+            ok($d->page() === $p);
+            ok(!$d->isHandled());
+            $d->dismiss();
+            ok($d->isHandled());
+            $p->waitForFunction('() => window.res === null');
+            $m = $p->expectConsoleMessage(fn() => $p->evaluate('() => console.log("a", 1, { b: 2 })'));
+            ok($m->page() === $p);
+            eq(count($m->args()), 3);
+            eq($m->args()[1]->jsonValue(), 1);
+            ok(array_key_exists('url', $m->location()), json_encode($m->location()));
+            $err = $p->expectEvent('pageerror', fn() => $p->evaluate('() => setTimeout(() => { throw new Error("kaboom") }, 0)'));
+            ok(str_contains($err->stack(), 'kaboom'), $err->stack());
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: download stream/page/failure, filechooser', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->goto('/index.html');
+            $d = $p->expectDownload(fn() => $p->locator('#dl')->click());
+            ok($d->page() === $p);
+            $s = $d->createReadStream();
+            eq(stream_get_contents($s), 'report-body');
+            fclose($s);
+            eq($d->failure(), null);
+            $d->cancel(); // finished: no-op
+            $fc = $p->expectFileChooser(fn() => $p->locator('#file')->click());
+            ok($fc->page() === $p);
+            ok(!$fc->isMultiple());
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: frames tree, listeners, CDP detach', function () use ($ctx, $browser) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<iframe srcdoc="<b>in</b>"></iframe>');
+            $main = $p->mainFrame();
+            ok($main->page() === $p);
+            eq($main->parentFrame(), null);
+            eq(count($main->childFrames()), 1);
+            $child = $main->childFrames()[0];
+            ok($child->parentFrame() === $main);
+            ok(!$child->isDetached());
+            $p->evaluate('() => document.querySelector("iframe").remove()');
+            $p->waitForFunction('() => !document.querySelector("iframe")');
+            Expect::poll(fn() => $child->isDetached())->toBe(true);
+
+            $h = function () {};
+            $browser->on('disconnected', $h);
+            eq($browser->listenerCount('disconnected'), 1);
+            $browser->off('disconnected', $h);
+            eq($browser->listenerCount('disconnected'), 0);
+            $browser->on('disconnected', $h);
+            $browser->removeAllListeners('disconnected');
+            eq($browser->listenerCount('disconnected'), 0);
+
+            $s = $p->newCDPSession();
+            $s->detach();
+            try {
+                $s->send('Runtime.evaluate', ['expression' => '1']);
+                ok(false, 'detached session must throw');
+            } catch (NativePlaywright\Exception $e) {
+                ok(true);
+            }
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: locator handler removal, testIdAttribute', function () use ($ctx) {
+        $p = $ctx->newPage();
+        try {
+            $p->setContent('<div id=ov style="position:fixed;inset:0;background:#0008" onclick="this.remove()"></div><button data-qa=go onclick="this.textContent=\'ok\'">go</button>');
+            $calls = 0;
+            $p->addLocatorHandler($p->locator('#ov'), function () use ($p, &$calls) { $calls++; $p->locator('#ov')->click(); });
+            $p->removeLocatorHandler($p->locator('#ov'));
+            try {
+                $p->locator('button')->click(['timeout' => 500]);
+                ok(false, 'overlay should block the click without a handler');
+            } catch (TimeoutError $e) {
+                eq($calls, 0);
+            }
+            Playwright::setTestIdAttribute('data-qa');
+            try {
+                eq($p->getByTestId('go')->count(), 1);
+            } finally {
+                Playwright::setTestIdAttribute('data-testid');
+            }
+        } finally {
+            $p->close();
+        }
+    });
+
+    check('api: tracing chunks, APIRequest patch/statusText/body', function () use ($browser) {
+        $c = $browser->newContext(['baseURL' => BASE]);
+        if (!class_exists(ZipArchive::class)) {
+            echo "         (tracing part skipped: no zip extension)\n";
+            $c->close();
+        } else try {
+            $tr = $c->tracing();
+            ok(!$tr->isRecording());
+            $tr->start(['snapshots' => true]);
+            ok($tr->isRecording());
+            $p = $c->newPage();
+            $p->setContent('<b>1</b>');
+            $f1 = sys_get_temp_dir() . '/np-chunk1-' . getmypid() . '.zip';
+            $f2 = sys_get_temp_dir() . '/np-chunk2-' . getmypid() . '.zip';
+            $tr->stopChunk(['path' => $f1]);
+            $tr->startChunk(['title' => 'second']);
+            $p->setContent('<b>2</b>');
+            $tr->stopChunk(['path' => $f2]);
+            $tr->stop();
+            ok(!$tr->isRecording());
+            ok(filesize($f1) > 0 && filesize($f2) > 0);
+            @unlink($f1);
+            @unlink($f2);
+        } finally {
+            $c->close();
+        }
+        $api = Playwright::request()->newContext(['baseURL' => BASE]);
+        $r = $api->patch('/api/echo-request.php', ['data' => ['a' => 1]]);
+        eq($r->statusText(), 'OK');
+        eq(json_decode($r->body(), true)['method'], 'PATCH');
+        $api->dispose();
+    });
+
+    check('api: launchPersistentContext keeps storage', function () {
+        $dir = sys_get_temp_dir() . '/np-profile-' . getmypid();
+        $c = Playwright::chromium()->launchPersistentContext($dir, ['baseURL' => BASE]);
+        try {
+            $p = $c->pages()[0] ?? $c->newPage();
+            $p->goto('/index.html');
+            $p->evaluate('() => localStorage.setItem("k", "persisted")');
+        } finally {
+            $c->close();
+        }
+        $c = Playwright::chromium()->launchPersistentContext($dir, ['baseURL' => BASE]);
+        try {
+            $p = $c->pages()[0] ?? $c->newPage();
+            $p->goto('/index.html');
+            eq($p->evaluate('() => localStorage.getItem("k")'), 'persisted');
+        } finally {
+            $c->close();
+            exec('rm -rf ' . escapeshellarg($dir));
+        }
+    });
+
+    check('api: generic matchers + Expect::configure', function () {
+        expect([1, 2])->toStrictEqual([1, 2]);
+        expect(1)->toBeTruthy();
+        expect(0)->toBeFalsy();
+        expect(0)->toBeDefined();
+        expect(null)->toBeUndefined();
+        expect(NAN)->toBeNaN();
+        expect(new ArrayObject())->toBeInstanceOf(ArrayObject::class);
+        expect(3)->toBeGreaterThanOrEqual(3);
+        expect(2)->toBeLessThan(3);
+        expect(3)->toBeLessThanOrEqual(3);
+        expect([['a' => 1], ['b' => 2]])->toContainEqual(['b' => 2]);
+        expect(Expect::that(5))->toBeInstanceOf(NativePlaywright\GenericAssertions::class);
+        $old = Expect::$timeout;
+        Expect::configure(['timeout' => 1234]);
+        eq(Expect::$timeout, 1234.0);
+        Expect::configure(['timeout' => $old]);
+        try {
+            expect(['a' => 1])->toStrictEqual(['a' => '1']);
+            ok(false, 'strict');
+        } catch (ExpectError $e) {
+            ok(true);
+        }
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

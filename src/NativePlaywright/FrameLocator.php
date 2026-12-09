@@ -73,6 +73,7 @@ final class FrameLocator
         return new FrameLocator($this->frame, $this->frameSelector . ' >> nth=' . $index);
     }
 
+    /** @internal */
     public function owner(): Locator
     {
         return new Locator($this->frame, $this->frameSelector);

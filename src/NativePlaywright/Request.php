@@ -105,6 +105,7 @@ final class Request
         return $this->isNavigation;
     }
 
+    /** @internal */
     public function frameId(): string
     {
         return $this->frameId;
@@ -130,7 +131,7 @@ final class Request
         return $this->redirectedTo;
     }
 
-    /** The response if it has already been received, otherwise null. */
+    /** @internal The response if it has already been received, otherwise null. */
     public function existingResponse(): ?Response
     {
         return $this->response;
