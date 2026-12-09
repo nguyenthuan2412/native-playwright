@@ -336,7 +336,7 @@ namespace NativePlaywright {
         /** @internal */
         public function defaultUserAgent(): string {}
 
-        /** Raw CDP call on the browser session. */
+        /** @internal Raw CDP call on the browser session. */
         public function send(string $method, array $params = []): array {}
 
         /** @internal */
@@ -2718,6 +2718,7 @@ namespace NativePlaywright {
 
         // ------------------------------------------------------------ plumbing
 
+        /** @internal raw CDP on this target; use newCDPSession() */
         public function send(string $method, array $params = [], ?float $timeout = null): array {}
 
         /** @internal send on a specific session (out-of-process iframes have their own) */

@@ -80,7 +80,7 @@ final class Browser
         return $this->userAgent;
     }
 
-    /** Raw CDP call on the browser session. */
+    /** @internal Raw CDP call on the browser session. */
     public function send(string $method, array $params = []): array
     {
         return $this->t->call($method, $params, '', 30.0);

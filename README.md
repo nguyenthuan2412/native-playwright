@@ -6,7 +6,7 @@
 
 Native Playwright is a native PHP extension. The browser process and the pipe are handled in C; the Playwright API is written in PHP and embedded inside the extension, the same way Swoole ships its library. It drives Chromium directly over the Chrome DevTools Protocol (CDP), with no intermediate process.
 
-- **Familiar API**: `Locator`, `getByRole`, auto-waiting, `route`, `expectPopup`… mirror Playwright, so existing code ports easily.
+- **The full Playwright API for Chromium**: `Locator`, `getByRole`, auto-waiting, `route`, `expect()` assertions, API testing, tracing for the Trace Viewer, video, HAR, `clock`, WebSocket routing… mirror Playwright, so existing code ports easily.
 - **No Node.js**: no driver process, just PHP and Chromium.
 - **Lightweight**: the driver uses about 19 MB, compared with about 145 MB for Playwright on Node. Total RAM is about 34% lower.
 - **Swoole support**: coroutines are detected automatically, so many pages can run concurrently on one worker without blocking the event loop.
@@ -37,6 +37,17 @@ Native Playwright is a native PHP extension. The browser process and the pipe ar
    - [Calling PHP from the page](#415-calling-php-from-the-page)
    - [Timeouts and errors](#416-timeouts-and-errors)
    - [Raw CDP access](#417-raw-cdp-access)
+   - [Assertions with expect()](#418-assertions-with-expect)
+   - [API testing](#419-api-testing-apirequestcontext)
+   - [Tracing](#420-tracing-playwright-trace-viewer)
+   - [Video recording](#421-video-recording)
+   - [HAR: record and replay](#422-har-record-and-replay)
+   - [Fake time](#423-fake-time-clock)
+   - [WebSockets](#424-websockets)
+   - [Workers and service workers](#425-workers-and-service-workers)
+   - [Overlays: locator handlers](#426-overlays-locator-handlers)
+   - [Coverage, accessibility, performance](#427-coverage-accessibility-performance)
+   - [Attaching to a running Chrome](#428-attaching-to-a-running-chrome-connectovercdp)
 5. [Using with Swoole](#5-using-with-swoole)
 6. [Migrating from Playwright (JS)](#6-migrating-from-playwright-js)
 7. [Performance](#7-performance)
@@ -55,7 +66,8 @@ Native Playwright is a native PHP extension. The browser process and the pipe ar
 |---|---|
 | PHP | 8.1 – 8.6; NTS or ZTS |
 | Chromium | `chrome-headless-shell` (recommended), Chromium or Google Chrome |
-| Swoole | 6.x (optional, only needed for coroutines) |
+| Swoole | 5.1 or 6.x (optional, only needed for coroutines) |
+| Optional | `ext-zip` (tracing, HAR `.zip`), `ext-gd` (`toHaveScreenshot`), `ext-pcntl` (closing the browser on signals), `ffmpeg` (video recording) |
 | Build tools | C compiler and `phpize` (Debian/Ubuntu: `build-essential` and your PHP's `-dev` package) |
 
 ### Install with PIE (recommended)
@@ -105,6 +117,16 @@ The extension depends only on PHP itself (the `json` and `spl` extensions, which
 |---|---|---|
 | `native_playwright.enable_library` | `1` | Load the embedded Playwright API (PHP). Leave it on |
 | `native_playwright.library_path` | empty | Load the PHP library from this directory instead of the embedded copy (for developing the library without rebuilding the extension) |
+
+### IDE autocompletion
+
+The API is embedded in the extension, so IDEs need stubs to see it. Copy [stubs/native_playwright.php](stubs/native_playwright.php) anywhere in your project (it is never loaded at runtime), or point your tools at it:
+
+- **PhpStorm / Intelephense (VS Code)**: keep the file inside the project; both index it automatically.
+- **PHPStan**: `parameters: { stubFiles: [stubs/native_playwright.php] }`
+- **Psalm**: `<stubs><file name="stubs/native_playwright.php"/></stubs>`
+
+The full API reference is in [docs/API.md](docs/API.md).
 
 ### Installing Chrome
 
@@ -276,6 +298,10 @@ $browser->close();
 | `chromiumSandbox` | `false` | Enable Chromium's sandbox |
 | `siteIsolation` | `false` | Enable site isolation (see [Limitations](#9-current-limitations)) |
 | `swoole` | auto-detected | Force (or disable) the Swoole transport |
+| `channel` | none | `chrome`, `chrome-beta`, `msedge`…: use that installed browser |
+| `env` | inherited | Environment variables for the browser (replaces the environment) |
+| `handleSIGINT` / `handleSIGTERM` / `handleSIGHUP` | `true` | Close the browser when PHP gets the signal (needs `ext-pcntl`) |
+| `tracesDir` | none | Spool trace resources to this directory instead of memory |
 
 A persistent profile (keeps logins between runs):
 
@@ -761,6 +787,194 @@ $cdp->on('Network.webSocketFrameReceived', fn(array $p) => print($p['response'][
 $browserCdp = $browser->newBrowserCDPSession();
 ```
 
+### 4.18 Assertions with `expect()`
+
+`expect()` works like Playwright Test's: web-first assertions retry until they pass or time out (default 5 s), so you never sleep before checking.
+
+```php
+use function NativePlaywright\expect;
+
+expect($page->getByRole('heading'))->toHaveText('Welcome');
+expect($page->locator('.item'))->toHaveCount(3);
+expect($page->getByLabel('Email'))->toHaveValue('/@example\.com$/');   // "/regex/flags" strings are regexes
+expect($page->locator('#save'))->not()->toBeDisabled();
+expect($page)->toHaveURL('/dashboard');                                 // relative to baseURL
+expect($page)->toHaveTitle('/Orders/');
+expect($page->locator('nav'))->toMatchAriaSnapshot(<<<'YAML'
+    - list:
+      - listitem: Home
+      - listitem: /Orders.*/
+    YAML);
+expect($page)->toHaveScreenshot('home.png', ['maxDiffPixelRatio' => 0.01]);   // needs ext-gd
+```
+
+| Subject | Matchers |
+|---|---|
+| `Locator` | `toBeAttached`, `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toBeDisabled`, `toBeChecked`, `toBeEditable`, `toBeEmpty`, `toBeFocused`, `toBeInViewport`, `toHaveText`, `toContainText`, `toHaveValue`, `toHaveValues`, `toHaveAttribute`, `toHaveClass`, `toContainClass`, `toHaveCSS`, `toHaveId`, `toHaveCount`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toMatchAriaSnapshot`, `toHaveScreenshot` |
+| `Page` | `toHaveTitle`, `toHaveURL`, `toHaveScreenshot` |
+| `APIResponse` | `toBeOK` |
+| any value | `toBe`, `toEqual`, `toStrictEqual`, `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeDefined`, `toBeUndefined`, `toBeNaN`, `toBeInstanceOf`, `toBeGreaterThan(OrEqual)`, `toBeLessThan(OrEqual)`, `toBeCloseTo`, `toContain`, `toContainEqual`, `toHaveLength`, `toHaveProperty`, `toMatch`, `toMatchObject`, `toThrow` |
+
+```php
+use NativePlaywright\Expect;
+
+Expect::configure(['timeout' => 10_000]);                    // default for every assertion
+expect($locator)->toBeVisible(['timeout' => 500]);           // per call
+Expect::soft($locator)->toHaveText('A');                     // collect instead of throwing…
+$errors = Expect::softErrors();                              // …and read them later
+Expect::poll(fn() => $api->get('/status')->json()['state'])->toBe('ready');   // retry any closure
+```
+
+A failed assertion throws `NativePlaywright\ExpectError` with the expected and received values, so it works with PHPUnit, Pest or plain scripts. Screenshot baselines are written on the first run (or with `['update' => true]`).
+
+### 4.19 API testing (`APIRequestContext`)
+
+Send HTTP requests without a page, with cookies kept in a jar, or share cookies with a browser context:
+
+```php
+$api = Playwright::request()->newContext([
+    'baseURL' => 'https://api.example.com',
+    'extraHTTPHeaders' => ['Authorization' => 'Bearer ' . $token],
+]);
+$res = $api->post('/orders', ['data' => ['sku' => 'A1', 'qty' => 2]]);   // arrays are sent as JSON
+expect($res)->toBeOK();
+$order = $res->json();
+
+$api->get('/search', ['params' => ['q' => 'shoes']]);
+$api->post('/login', ['form' => ['user' => 'a', 'pass' => 'b']]);
+$api->post('/upload', ['multipart' => ['file' => ['name' => 'a.txt', 'mimeType' => 'text/plain', 'buffer' => 'hello']]]);
+$api->dispose();
+
+$context->request()->get('/api/me');   // uses and updates the context's cookies
+```
+
+Under Swoole the requests run on Swoole's HTTP client, so they suspend only the calling coroutine.
+
+### 4.20 Tracing (Playwright Trace Viewer)
+
+Traces are compatible with Playwright's own Trace Viewer: actions, DOM snapshots before and after each action, screenshots, network and console.
+
+```php
+$context->tracing()->start(['screenshots' => true, 'snapshots' => true]);
+// ... test steps ...
+$context->tracing()->stop(['path' => 'trace.zip']);
+```
+
+Open it with `npx playwright show-trace trace.zip` or by dropping the file on [trace.playwright.dev](https://trace.playwright.dev). Use `startChunk()` / `stopChunk(['path' => ...])` to write one file per test without restarting, and `group('Login')` / `groupEnd()` to nest steps. Writing the zip needs `ext-zip`. Long traces can be spooled to disk with the launch option `tracesDir`.
+
+### 4.21 Video recording
+
+```php
+$context = $browser->newContext(['recordVideo' => ['dir' => 'videos/', 'size' => ['width' => 800, 'height' => 450]]]);
+$page = $context->newPage();
+// ...
+$page->close();                               // the video is complete once the page is closed
+$page->video()->saveAs('videos/checkout.webm');
+```
+
+Videos are WebM (VP8), like Playwright's. Encoding needs **ffmpeg** (`apt-get install ffmpeg`, `brew install ffmpeg`), or set `NATIVE_PLAYWRIGHT_FFMPEG=/path/to/ffmpeg`. Without a working ffmpeg, `newContext()` throws with that hint.
+
+### 4.22 HAR: record and replay
+
+```php
+// record every request of a context into a HAR (written on close)
+$context = $browser->newContext(['recordHar' => ['path' => 'shop.har', 'urlFilter' => '**/api/**']]);
+// ... later, replay it offline:
+$context->routeFromHAR('shop.har', ['url' => '**/api/**', 'notFound' => 'fallback']);
+// or refresh the HAR from the real server:
+$context->routeFromHAR('shop.har', ['update' => true]);
+```
+
+A `.zip` path stores bodies as separate files, like Playwright. `recordHar` also accepts `content` (`embed`, `attach`, `omit`) and `mode` (`full`, `minimal`). `$page->routeFromHAR()` works per page.
+
+### 4.23 Fake time (`clock`)
+
+```php
+$page->clock()->install(['time' => '2025-01-01 09:00:00']);
+$page->goto('/countdown');
+$page->clock()->fastForward('05:00');           // 5 minutes, firing due timers once
+$page->clock()->runFor(2000);                   // 2 s, every timer in order
+$page->clock()->pauseAt('2025-01-01 10:00:00');
+$page->clock()->setFixedTime('2025-02-14');     // Date.now() frozen, timers still run
+```
+
+Durations are milliseconds or `"mm:ss"` / `"hh:mm:ss"`; times are `DateTimeInterface`, date strings or epoch milliseconds.
+
+### 4.24 WebSockets
+
+Observe WebSockets opened by the page:
+
+```php
+$page->on('websocket', function (NativePlaywright\WebSocket $ws) {
+    $ws->on('framesent', fn(array $f) => print("> {$f['payload']}\n"));
+    $ws->on('framereceived', fn(array $f) => print("< {$f['payload']}\n"));
+});
+```
+
+Mock or intercept them with `routeWebSocket()`:
+
+```php
+$page->routeWebSocket('wss://example.com/live', function (NativePlaywright\WebSocketRoute $ws) {
+    $ws->onMessage(fn(string $m) => $ws->send($m === 'ping' ? 'pong' : "echo: $m"));   // no server at all
+});
+
+$page->routeWebSocket('/live', function (NativePlaywright\WebSocketRoute $ws) {
+    $server = $ws->connectToServer();                       // proxy to the real server…
+    $ws->onMessage(fn(string $m) => $server->send(strtoupper($m)));   // …rewriting messages
+});
+```
+
+### 4.25 Workers and service workers
+
+```php
+$worker = $page->expectEvent('worker', fn() => $page->click('#start'));
+echo $worker->url(), ' ', $worker->evaluate('() => self.name');
+
+$sw = $context->expectEvent('serviceworker', fn() => $page->goto('/pwa'));
+$context->serviceWorkers();          // already running ones
+```
+
+Requests made by a service worker appear on the context (`$context->on('request', …)`) with `$request->serviceWorker()` set. Set `'serviceWorkers' => 'block'` in the context options to disable them.
+
+### 4.26 Overlays: locator handlers
+
+Dismiss a cookie banner or a newsletter popup whenever it gets in the way of an action:
+
+```php
+$page->addLocatorHandler($page->getByRole('dialog', ['name' => 'Cookies']), function () use ($page) {
+    $page->getByRole('button', ['name' => 'Accept'])->click();
+});
+```
+
+Options: `times` (run at most N times), `noWaitAfter` (don't wait for the overlay to disappear). Remove it with `removeLocatorHandler()`.
+
+### 4.27 Coverage, accessibility, performance
+
+```php
+$page->coverage()->startJSCoverage();
+$page->goto('/');
+$entries = $page->coverage()->stopJSCoverage();   // [['url', 'source', 'functions' => [...]], ...] (V8 format)
+
+$tree = $page->accessibility()->snapshot();       // ['role' => 'WebArea', 'name' => ..., 'children' => [...]]
+echo $page->locator('main')->ariaSnapshot();      // YAML, the format toMatchAriaSnapshot() takes
+
+$browser->startTracing($page, ['path' => 'perf.json', 'screenshots' => true]);   // Chrome performance trace
+$page->goto('/');
+$browser->stopTracing();                          // open perf.json in Chrome DevTools > Performance
+```
+
+### 4.28 Attaching to a running Chrome (`connectOverCDP`)
+
+```php
+// chrome --remote-debugging-port=9222
+$browser = Playwright::chromium()->connectOverCDP('http://127.0.0.1:9222');
+$context = $browser->contexts()[0];        // the existing profile, with its open tabs
+$page = $context->pages()[0] ?? $context->newPage();
+$browser->close();                         // disconnects; Chrome keeps running
+```
+
+Also accepts the `ws://…/devtools/browser/…` endpoint and `wss://` (remote browser services), with `headers` for authentication. `BrowserType::connect()` (Playwright's own server protocol) is not supported because it needs Node.
+
 ---
 
 ## 5. Using with Swoole
@@ -820,6 +1034,8 @@ $server->on('request', function ($req, $res) use (&$browser) {
 });
 ```
 
+Everything that waits suspends only the current coroutine: auto-waiting actions, `expect()` retries, `Expect::poll()`, `waitForTimeout()`, `APIRequestContext` requests (Swoole HTTP client) and `connectOverCDP()`.
+
 **Rules:**
 
 1. **Launch in `workerStart`**, never before the fork. Each process needs its own browser.
@@ -846,6 +1062,9 @@ $server->on('request', function ($req, $res) use (&$browser) {
 | `await page.$$eval(sel, fn)` | `$page->evalOnSelectorAll($sel, $fn)` |
 | `devices['iPhone 13']` | `Playwright::devices('iPhone 13')` |
 | Regex `/abc/i` | String `'/abc/i'` |
+| `await expect(locator).toHaveText('x')` | `expect($locator)->toHaveText('x')` |
+| `expect(x).not.toBe(y)` | `expect($x)->not()->toBe($y)` |
+| `const api = await request.newContext()` | `$api = Playwright::request()->newContext()` |
 
 Every call is synchronous; there is no `await`. Under Swoole, waiting only suspends the current coroutine.
 
@@ -911,19 +1130,17 @@ Version 0.1.0 (PHP part compiled ahead of time with TypePHP) measured the same w
 
 ## 9. Current limitations
 
-| Not supported yet | Workaround |
-|---|---|
-| Firefox, WebKit | Chromium only |
-| `tracing`, video recording, HAR (`recordHar`, `routeFromHAR`) | Use `on('request'/'response')` or a `CDPSession` |
-| `APIRequestContext` (`request.get/post`) | Use a PHP HTTP client (Guzzle, Swoole HTTP client); cookies are available from `$context->cookies()` |
-| `route.fetch()` | Combine `route->continue()` with `expectResponse()` |
-| `ElementHandle` / `JSHandle` | Use `Locator` |
-| `clock`, worker / service worker / WebSocket events | Use a `CDPSession` |
-| `connectOverCDP` (attach to a running browser) | Not supported (Native Playwright launches its own browser over a pipe) |
-| Playwright Test `expect()` assertions | Use `waitFor()` or PHPUnit / Pest assertions |
-| Cross-origin iframes with `siteIsolation => true` | Keep the default `siteIsolation => false` |
+Native Playwright aims at the full Playwright library API for Chromium. Not included:
 
-Note: Native Playwright **disables site isolation by default** to save RAM. If you use Native Playwright to browse untrusted content, consider turning it back on.
+| Not included | Why / alternative |
+|---|---|
+| Firefox, WebKit | They need Playwright's patched browser builds and protocols; Chromium only (Chrome, Edge and other Chromium browsers work through `channel` / `executablePath`) |
+| `BrowserType::connect()` to a Playwright server | That protocol is served by Node; use `connectOverCDP()` |
+| Electron, Android | Out of scope |
+| Playwright Test runner, codegen, UI mode, Inspector (`page.pause()` is a no-op) | Use PHPUnit or Pest with `expect()`; open traces in the Trace Viewer |
+| Component testing | Out of scope |
+
+Note: Native Playwright **disables site isolation by default** to save RAM. Cross-origin iframes still work. If you browse untrusted content, turn it back on with `'siteIsolation' => true`.
 
 ---
 
@@ -946,7 +1163,7 @@ Note: Native Playwright **disables site isolation by default** to save RAM. If y
 ## 11. Development
 
 ```bash
-make library           # embed src/NativePlaywright/*.php into ext/library.h
+make library           # embed src/NativePlaywright/*.php into ext/library.h, regenerate stubs/
 make test TAG=8.1-zts  # build ext/ with phpize and run the e2e suite in an official php Docker image
 make matrix            # the same on PHP 8.1 – 8.6, NTS and ZTS
 make package           # regenerate ext/package.xml (PECL)
@@ -967,10 +1184,14 @@ ext/                     the extension (phpize tree, PECL/PIE build-path)
   pipe.c                 browser process + CDP pipe
   library.h              generated: embedded copy of src/NativePlaywright (make library)
 src/NativePlaywright/    the Playwright API, written in PHP
-tests/e2e.php            end-to-end suite (35 scenarios, 2 local origins)
+stubs/                   generated IDE / static-analysis stubs (make library)
+docs/API.md              generated API reference (php tools/gen-api-docs.php)
+tests/e2e.php            end-to-end suite (77 scenarios, run blocking and in Swoole coroutines)
+tests/trace-viewer.sh    opens a recorded trace in Playwright's own Trace Viewer
+tests/swoole-server.sh   concurrent requests against examples/swoole-server.php
 tests/www/               HTML/PHP fixtures used by the tests
-tools/                   gen-library.php, package-xml.php, test-matrix.sh
-Dockerfile.test          test image: official php image + chrome-headless-shell + Swoole
+tools/                   gen-library.php, gen-stubs.php, gen-api-docs.php, package-xml.php, test-matrix.sh
+Dockerfile.test          test image: official php image + chrome-headless-shell + ffmpeg + Swoole
 bench/                   latency and RAM benchmarks against Playwright (Node)
 examples/                basic example and a Swoole HTTP server
 ```
@@ -978,7 +1199,8 @@ examples/                basic example and a Swoole HTTP server
 Contribution guidelines:
 
 - Write new logic in PHP under `src/NativePlaywright/` (PHP 8.1 syntax). Only add C when a syscall is needed.
-- Run `make library` and commit `ext/library.h` together with changes to `src/` (CI checks that they match).
+- Run `make library` and `php tools/gen-api-docs.php`, and commit `ext/library.h`, `stubs/` and `docs/API.md` together with changes to `src/` (CI checks that they match).
+- Mark public methods that exist only for other classes with `@internal`; they are hidden from the API reference.
 - Every new feature needs a scenario in `tests/e2e.php` that passes in both modes (blocking and Swoole).
 
 ### Releasing

@@ -63,9 +63,9 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 7 — 1.0.0
 
-- [ ] Every API above covered by e2e tests in both modes; CI matrix PHP 8.1 – 8.6 × NTS/ZTS green
-- [ ] CI also installs via PECL package and via PIE (path repository)
-- [ ] Swoole HTTP server example tested in CI
-- [ ] IDE stubs (`stubs/` + `nguyenthuan2412/native-playwright-stubs`)
-- [ ] Docs complete (EN + VI), API reference
+- [x] Every API above covered by e2e tests in both modes; CI matrix PHP 8.1 – 8.6 × NTS/ZTS green
+- [x] CI also installs via PECL package and via PIE (path repository)
+- [x] Swoole HTTP server example tested in CI
+- [x] IDE stubs (`stubs/native_playwright.php`, generated and checked in CI); separate `nguyenthuan2412/native-playwright-stubs` package still to publish
+- [x] Docs complete (EN + VI), API reference (`docs/API.md`)
 - [ ] Merge to `main`, tag `v1.0.0`

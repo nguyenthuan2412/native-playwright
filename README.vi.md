@@ -6,7 +6,7 @@
 
 Native Playwright là một PHP extension native. Phần quản lý process trình duyệt và pipe viết bằng C; phần API Playwright viết bằng PHP và được nhúng sẵn trong extension, giống cách Swoole đóng gói thư viện của nó. Extension điều khiển Chromium trực tiếp qua Chrome DevTools Protocol (CDP), không cần process trung gian nào.
 
-- **API quen thuộc**: `Locator`, `getByRole`, auto-wait, `route`, `expectPopup`… giống Playwright, nên dễ chuyển code sang.
+- **Đầy đủ API Playwright cho Chromium**: `Locator`, `getByRole`, auto-wait, `route`, assertion `expect()`, test API, tracing cho Trace Viewer, video, HAR, `clock`, chặn WebSocket… giống Playwright, nên dễ chuyển code sang.
 - **Không Node.js**: không có process driver, chỉ còn PHP và Chromium.
 - **Nhẹ**: driver chiếm khoảng 19 MB, so với ~145 MB của Playwright Node. Tổng RAM ít hơn khoảng 34%.
 - **Hỗ trợ Swoole**: tự nhận biết coroutine, cho phép nhiều page chạy song song trên một worker mà không chặn event loop.
@@ -37,6 +37,17 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
    - [Gọi PHP từ trang web](#415-gọi-php-từ-trang-web)
    - [Timeout và xử lý lỗi](#416-timeout-và-xử-lý-lỗi)
    - [Gọi CDP trực tiếp](#417-gọi-cdp-trực-tiếp)
+   - [Assertion với expect()](#418-assertion-với-expect)
+   - [Test API](#419-test-api-apirequestcontext)
+   - [Tracing](#420-tracing-trace-viewer-của-playwright)
+   - [Quay video](#421-quay-video)
+   - [HAR: ghi lại và phát lại](#422-har-ghi-lại-và-phát-lại)
+   - [Giả lập thời gian](#423-giả-lập-thời-gian-clock)
+   - [WebSocket](#424-websocket)
+   - [Worker và service worker](#425-worker-và-service-worker)
+   - [Lớp phủ: locator handler](#426-lớp-phủ-locator-handler)
+   - [Coverage, accessibility, hiệu năng](#427-coverage-accessibility-hiệu-năng)
+   - [Kết nối tới Chrome đang chạy](#428-kết-nối-tới-chrome-đang-chạy-connectovercdp)
 5. [Dùng với Swoole](#5-dùng-với-swoole)
 6. [Chuyển code từ Playwright (JS)](#6-chuyển-code-từ-playwright-js)
 7. [Hiệu năng](#7-hiệu-năng)
@@ -55,7 +66,8 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
 |---|---|
 | PHP | 8.1 – 8.6; NTS hoặc ZTS |
 | Chromium | `chrome-headless-shell` (khuyến nghị) hoặc Chromium / Google Chrome |
-| Swoole | 6.x (không bắt buộc, chỉ cần khi dùng coroutine) |
+| Swoole | 5.1 hoặc 6.x (không bắt buộc, chỉ cần khi dùng coroutine) |
+| Không bắt buộc | `ext-zip` (tracing, HAR `.zip`), `ext-gd` (`toHaveScreenshot`), `ext-pcntl` (đóng trình duyệt khi nhận tín hiệu), `ffmpeg` (quay video) |
 | Công cụ build | Compiler C và `phpize` (Debian/Ubuntu: `build-essential` và gói `-dev` của PHP) |
 
 ### Cài bằng PIE (khuyến nghị)
@@ -105,6 +117,16 @@ Extension chỉ phụ thuộc vào chính PHP (hai extension `json` và `spl`, l
 |---|---|---|
 | `native_playwright.enable_library` | `1` | Nạp phần API Playwright (PHP) nhúng sẵn. Nên để bật |
 | `native_playwright.library_path` | trống | Nạp thư viện PHP từ thư mục này thay cho bản nhúng (dùng khi phát triển thư viện, không cần build lại extension) |
+
+### Gợi ý code trong IDE
+
+API nằm bên trong extension nên IDE cần file stub mới thấy được. Chép [stubs/native_playwright.php](stubs/native_playwright.php) vào đâu đó trong project (file này không bao giờ được nạp khi chạy), hoặc khai báo cho công cụ của bạn:
+
+- **PhpStorm / Intelephense (VS Code)**: để file trong project; cả hai tự index.
+- **PHPStan**: `parameters: { stubFiles: [stubs/native_playwright.php] }`
+- **Psalm**: `<stubs><file name="stubs/native_playwright.php"/></stubs>`
+
+Tài liệu tham khảo API đầy đủ nằm ở [docs/API.md](docs/API.md) (tiếng Anh).
 
 ### Cài Chrome
 
@@ -276,6 +298,10 @@ $browser->close();
 | `chromiumSandbox` | `false` | Bật sandbox của Chromium |
 | `siteIsolation` | `false` | Bật site isolation (xem [Giới hạn](#9-giới-hạn-hiện-tại)) |
 | `swoole` | tự nhận biết | Ép dùng (hoặc không dùng) transport Swoole |
+| `channel` | không | `chrome`, `chrome-beta`, `msedge`…: dùng trình duyệt đã cài đó |
+| `env` | kế thừa | Biến môi trường cho trình duyệt (thay thế toàn bộ môi trường) |
+| `handleSIGINT` / `handleSIGTERM` / `handleSIGHUP` | `true` | Đóng trình duyệt khi PHP nhận tín hiệu (cần `ext-pcntl`) |
+| `tracesDir` | không | Ghi tạm tài nguyên trace ra thư mục này thay vì giữ trong RAM |
 
 Profile lưu lâu dài (giữ đăng nhập giữa các lần chạy):
 
@@ -761,6 +787,194 @@ $cdp->on('Network.webSocketFrameReceived', fn(array $p) => print($p['response'][
 $browserCdp = $browser->newBrowserCDPSession();
 ```
 
+### 4.18 Assertion với `expect()`
+
+`expect()` hoạt động như của Playwright Test: các assertion tự thử lại cho tới khi đạt hoặc hết thời gian (mặc định 5 giây), nên không cần `sleep` trước khi kiểm tra.
+
+```php
+use function NativePlaywright\expect;
+
+expect($page->getByRole('heading'))->toHaveText('Welcome');
+expect($page->locator('.item'))->toHaveCount(3);
+expect($page->getByLabel('Email'))->toHaveValue('/@example\.com$/');   // chuỗi "/regex/flags" là regex
+expect($page->locator('#save'))->not()->toBeDisabled();
+expect($page)->toHaveURL('/dashboard');                                 // tương đối theo baseURL
+expect($page)->toHaveTitle('/Orders/');
+expect($page->locator('nav'))->toMatchAriaSnapshot(<<<'YAML'
+    - list:
+      - listitem: Home
+      - listitem: /Orders.*/
+    YAML);
+expect($page)->toHaveScreenshot('home.png', ['maxDiffPixelRatio' => 0.01]);   // cần ext-gd
+```
+
+| Đối tượng | Matcher |
+|---|---|
+| `Locator` | `toBeAttached`, `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toBeDisabled`, `toBeChecked`, `toBeEditable`, `toBeEmpty`, `toBeFocused`, `toBeInViewport`, `toHaveText`, `toContainText`, `toHaveValue`, `toHaveValues`, `toHaveAttribute`, `toHaveClass`, `toContainClass`, `toHaveCSS`, `toHaveId`, `toHaveCount`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toMatchAriaSnapshot`, `toHaveScreenshot` |
+| `Page` | `toHaveTitle`, `toHaveURL`, `toHaveScreenshot` |
+| `APIResponse` | `toBeOK` |
+| giá trị bất kỳ | `toBe`, `toEqual`, `toStrictEqual`, `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeDefined`, `toBeUndefined`, `toBeNaN`, `toBeInstanceOf`, `toBeGreaterThan(OrEqual)`, `toBeLessThan(OrEqual)`, `toBeCloseTo`, `toContain`, `toContainEqual`, `toHaveLength`, `toHaveProperty`, `toMatch`, `toMatchObject`, `toThrow` |
+
+```php
+use NativePlaywright\Expect;
+
+Expect::configure(['timeout' => 10_000]);                    // mặc định cho mọi assertion
+expect($locator)->toBeVisible(['timeout' => 500]);           // riêng cho một lần gọi
+Expect::soft($locator)->toHaveText('A');                     // gom lỗi thay vì throw…
+$errors = Expect::softErrors();                              // …rồi đọc sau
+Expect::poll(fn() => $api->get('/status')->json()['state'])->toBe('ready');   // thử lại một closure bất kỳ
+```
+
+Assertion sai sẽ throw `NativePlaywright\ExpectError` kèm giá trị mong đợi và giá trị nhận được, nên dùng được với PHPUnit, Pest hay script thường. Ảnh gốc của `toHaveScreenshot` được ghi ở lần chạy đầu (hoặc khi truyền `['update' => true]`).
+
+### 4.19 Test API (`APIRequestContext`)
+
+Gửi HTTP request không cần trang web, cookie được giữ trong một jar, hoặc dùng chung cookie với một browser context:
+
+```php
+$api = Playwright::request()->newContext([
+    'baseURL' => 'https://api.example.com',
+    'extraHTTPHeaders' => ['Authorization' => 'Bearer ' . $token],
+]);
+$res = $api->post('/orders', ['data' => ['sku' => 'A1', 'qty' => 2]]);   // mảng được gửi dạng JSON
+expect($res)->toBeOK();
+$order = $res->json();
+
+$api->get('/search', ['params' => ['q' => 'shoes']]);
+$api->post('/login', ['form' => ['user' => 'a', 'pass' => 'b']]);
+$api->post('/upload', ['multipart' => ['file' => ['name' => 'a.txt', 'mimeType' => 'text/plain', 'buffer' => 'hello']]]);
+$api->dispose();
+
+$context->request()->get('/api/me');   // dùng và cập nhật cookie của context
+```
+
+Trong Swoole, request chạy bằng HTTP client của Swoole nên chỉ tạm dừng coroutine đang gọi.
+
+### 4.20 Tracing (Trace Viewer của Playwright)
+
+File trace mở được bằng chính Trace Viewer của Playwright: các thao tác, DOM snapshot trước và sau mỗi thao tác, ảnh chụp màn hình, network và console.
+
+```php
+$context->tracing()->start(['screenshots' => true, 'snapshots' => true]);
+// ... các bước test ...
+$context->tracing()->stop(['path' => 'trace.zip']);
+```
+
+Mở bằng `npx playwright show-trace trace.zip` hoặc kéo file vào [trace.playwright.dev](https://trace.playwright.dev). Dùng `startChunk()` / `stopChunk(['path' => ...])` để ghi mỗi test một file mà không phải khởi động lại, và `group('Login')` / `groupEnd()` để gom các bước. Ghi file zip cần `ext-zip`. Trace dài có thể ghi tạm ra đĩa bằng tuỳ chọn launch `tracesDir`.
+
+### 4.21 Quay video
+
+```php
+$context = $browser->newContext(['recordVideo' => ['dir' => 'videos/', 'size' => ['width' => 800, 'height' => 450]]]);
+$page = $context->newPage();
+// ...
+$page->close();                               // video hoàn chỉnh khi trang đã đóng
+$page->video()->saveAs('videos/checkout.webm');
+```
+
+Video có định dạng WebM (VP8) giống Playwright. Cần **ffmpeg** để mã hoá (`apt-get install ffmpeg`, `brew install ffmpeg`), hoặc đặt `NATIVE_PLAYWRIGHT_FFMPEG=/đường/dẫn/ffmpeg`. Nếu không có ffmpeg dùng được, `newContext()` sẽ throw kèm hướng dẫn này.
+
+### 4.22 HAR: ghi lại và phát lại
+
+```php
+// ghi mọi request của context vào file HAR (ghi khi đóng context)
+$context = $browser->newContext(['recordHar' => ['path' => 'shop.har', 'urlFilter' => '**/api/**']]);
+// ... sau đó phát lại khi không có mạng:
+$context->routeFromHAR('shop.har', ['url' => '**/api/**', 'notFound' => 'fallback']);
+// hoặc cập nhật HAR từ server thật:
+$context->routeFromHAR('shop.har', ['update' => true]);
+```
+
+Đường dẫn `.zip` lưu body thành các file riêng, giống Playwright. `recordHar` còn nhận `content` (`embed`, `attach`, `omit`) và `mode` (`full`, `minimal`). `$page->routeFromHAR()` dùng cho từng trang.
+
+### 4.23 Giả lập thời gian (`clock`)
+
+```php
+$page->clock()->install(['time' => '2025-01-01 09:00:00']);
+$page->goto('/countdown');
+$page->clock()->fastForward('05:00');           // 5 phút, mỗi timer đến hạn chạy một lần
+$page->clock()->runFor(2000);                   // 2 giây, chạy mọi timer theo thứ tự
+$page->clock()->pauseAt('2025-01-01 10:00:00');
+$page->clock()->setFixedTime('2025-02-14');     // Date.now() đứng yên, timer vẫn chạy
+```
+
+Khoảng thời gian tính bằng mili giây hoặc dạng `"mm:ss"` / `"hh:mm:ss"`; mốc thời gian là `DateTimeInterface`, chuỗi ngày tháng hoặc epoch tính bằng mili giây.
+
+### 4.24 WebSocket
+
+Theo dõi các WebSocket do trang mở:
+
+```php
+$page->on('websocket', function (NativePlaywright\WebSocket $ws) {
+    $ws->on('framesent', fn(array $f) => print("> {$f['payload']}\n"));
+    $ws->on('framereceived', fn(array $f) => print("< {$f['payload']}\n"));
+});
+```
+
+Giả lập hoặc chặn chúng bằng `routeWebSocket()`:
+
+```php
+$page->routeWebSocket('wss://example.com/live', function (NativePlaywright\WebSocketRoute $ws) {
+    $ws->onMessage(fn(string $m) => $ws->send($m === 'ping' ? 'pong' : "echo: $m"));   // không cần server
+});
+
+$page->routeWebSocket('/live', function (NativePlaywright\WebSocketRoute $ws) {
+    $server = $ws->connectToServer();                       // chuyển tiếp tới server thật…
+    $ws->onMessage(fn(string $m) => $server->send(strtoupper($m)));   // …và sửa message
+});
+```
+
+### 4.25 Worker và service worker
+
+```php
+$worker = $page->expectEvent('worker', fn() => $page->click('#start'));
+echo $worker->url(), ' ', $worker->evaluate('() => self.name');
+
+$sw = $context->expectEvent('serviceworker', fn() => $page->goto('/pwa'));
+$context->serviceWorkers();          // các service worker đang chạy
+```
+
+Request do service worker gửi xuất hiện trên context (`$context->on('request', …)`) với `$request->serviceWorker()` khác null. Đặt `'serviceWorkers' => 'block'` trong tuỳ chọn context để tắt chúng.
+
+### 4.26 Lớp phủ: locator handler
+
+Tự đóng banner cookie hay popup đăng ký mỗi khi chúng cản một thao tác:
+
+```php
+$page->addLocatorHandler($page->getByRole('dialog', ['name' => 'Cookies']), function () use ($page) {
+    $page->getByRole('button', ['name' => 'Accept'])->click();
+});
+```
+
+Tuỳ chọn: `times` (chạy tối đa N lần), `noWaitAfter` (không chờ lớp phủ biến mất). Gỡ bằng `removeLocatorHandler()`.
+
+### 4.27 Coverage, accessibility, hiệu năng
+
+```php
+$page->coverage()->startJSCoverage();
+$page->goto('/');
+$entries = $page->coverage()->stopJSCoverage();   // [['url', 'source', 'functions' => [...]], ...] (định dạng V8)
+
+$tree = $page->accessibility()->snapshot();       // ['role' => 'WebArea', 'name' => ..., 'children' => [...]]
+echo $page->locator('main')->ariaSnapshot();      // YAML, đúng định dạng toMatchAriaSnapshot() nhận
+
+$browser->startTracing($page, ['path' => 'perf.json', 'screenshots' => true]);   // performance trace của Chrome
+$page->goto('/');
+$browser->stopTracing();                          // mở perf.json trong Chrome DevTools > Performance
+```
+
+### 4.28 Kết nối tới Chrome đang chạy (`connectOverCDP`)
+
+```php
+// chrome --remote-debugging-port=9222
+$browser = Playwright::chromium()->connectOverCDP('http://127.0.0.1:9222');
+$context = $browser->contexts()[0];        // profile có sẵn cùng các tab đang mở
+$page = $context->pages()[0] ?? $context->newPage();
+$browser->close();                         // chỉ ngắt kết nối; Chrome vẫn chạy
+```
+
+Cũng nhận endpoint `ws://…/devtools/browser/…` và `wss://` (dịch vụ trình duyệt từ xa), với `headers` để xác thực. `BrowserType::connect()` (giao thức server riêng của Playwright) không được hỗ trợ vì nó cần Node.
+
 ---
 
 ## 5. Dùng với Swoole
@@ -820,6 +1034,8 @@ $server->on('request', function ($req, $res) use (&$browser) {
 });
 ```
 
+Mọi thao tác phải chờ chỉ tạm dừng coroutine hiện tại: các thao tác tự chờ, việc thử lại của `expect()`, `Expect::poll()`, `waitForTimeout()`, request của `APIRequestContext` (HTTP client của Swoole) và `connectOverCDP()`.
+
 **Nguyên tắc:**
 
 1. **Launch trong `workerStart`**, không launch trước khi fork. Mỗi process phải có trình duyệt riêng.
@@ -846,6 +1062,9 @@ $server->on('request', function ($req, $res) use (&$browser) {
 | `await page.$$eval(sel, fn)` | `$page->evalOnSelectorAll($sel, $fn)` |
 | `devices['iPhone 13']` | `Playwright::devices('iPhone 13')` |
 | Regex `/abc/i` | Chuỗi `'/abc/i'` |
+| `await expect(locator).toHaveText('x')` | `expect($locator)->toHaveText('x')` |
+| `expect(x).not.toBe(y)` | `expect($x)->not()->toBe($y)` |
+| `const api = await request.newContext()` | `$api = Playwright::request()->newContext()` |
 
 Mọi lời gọi đều đồng bộ, không có `await`. Trong Swoole, việc "chờ" chỉ dừng coroutine hiện tại.
 
@@ -911,19 +1130,17 @@ Bản 0.1.0 (phần PHP được TypePHP biên dịch trước) đo ra kết qu�
 
 ## 9. Giới hạn hiện tại
 
-| Chưa hỗ trợ | Cách thay thế |
-|---|---|
-| Firefox, WebKit | Chỉ hỗ trợ Chromium |
-| `tracing`, quay video, HAR (`recordHar`, `routeFromHAR`) | Dùng `on('request'/'response')` hoặc `CDPSession` |
-| `APIRequestContext` (`request.get/post`) | Dùng HTTP client của PHP (Guzzle, Swoole HTTP client), có thể lấy cookie từ `$context->cookies()` |
-| `route.fetch()` | `route->continue()` kết hợp `expectResponse()` |
-| `ElementHandle` / `JSHandle` | Dùng `Locator` |
-| `clock`, sự kiện worker / service worker / WebSocket | Dùng `CDPSession` |
-| `connectOverCDP` (nối vào trình duyệt có sẵn) | Không hỗ trợ (Native Playwright tự launch qua pipe) |
-| Assertion `expect()` của Playwright Test | Dùng `waitFor()` hoặc assertion của PHPUnit / Pest |
-| Iframe khác origin khi `siteIsolation => true` | Giữ mặc định `siteIsolation => false` |
+Native Playwright hướng tới đầy đủ API thư viện Playwright cho Chromium. Không bao gồm:
 
-Lưu ý: mặc định Native Playwright **tắt site isolation** để tiết kiệm RAM. Nếu dùng Native Playwright để duyệt nội dung không tin cậy, hãy cân nhắc bật lại.
+| Không bao gồm | Lý do / cách thay thế |
+|---|---|
+| Firefox, WebKit | Cần bản build trình duyệt và giao thức đã vá riêng của Playwright; chỉ hỗ trợ Chromium (Chrome, Edge và các trình duyệt nhân Chromium dùng được qua `channel` / `executablePath`) |
+| `BrowserType::connect()` tới Playwright server | Giao thức đó do Node phục vụ; dùng `connectOverCDP()` |
+| Electron, Android | Ngoài phạm vi |
+| Playwright Test runner, codegen, UI mode, Inspector (`page.pause()` không làm gì) | Dùng PHPUnit hoặc Pest với `expect()`; mở trace bằng Trace Viewer |
+| Component testing | Ngoài phạm vi |
+
+Lưu ý: Native Playwright **mặc định tắt site isolation** để tiết kiệm RAM. Iframe khác origin vẫn hoạt động. Nếu bạn duyệt nội dung không tin cậy, hãy bật lại bằng `'siteIsolation' => true`.
 
 ---
 
@@ -946,7 +1163,7 @@ Lưu ý: mặc định Native Playwright **tắt site isolation** để tiết k
 ## 11. Phát triển
 
 ```bash
-make library           # nhúng src/NativePlaywright/*.php vào ext/library.h
+make library           # nhúng src/NativePlaywright/*.php vào ext/library.h, tạo lại stubs/
 make test TAG=8.1-zts  # build ext/ bằng phpize rồi chạy e2e trong image Docker php chính thức
 make matrix            # như trên cho PHP 8.1 – 8.6, cả NTS lẫn ZTS
 make package           # sinh lại ext/package.xml (PECL)
@@ -967,10 +1184,14 @@ ext/                     extension (cây phpize, build-path cho PECL/PIE)
   pipe.c                 process trình duyệt + pipe CDP
   library.h              sinh tự động: bản nhúng của src/NativePlaywright (make library)
 src/NativePlaywright/    API Playwright, viết bằng PHP
-tests/e2e.php            bộ test end-to-end (35 kịch bản, 2 origin local)
+stubs/                   stub cho IDE / phân tích tĩnh, được sinh tự động (make library)
+docs/API.md              tài liệu API được sinh tự động (php tools/gen-api-docs.php)
+tests/e2e.php            bộ test end-to-end (77 kịch bản, chạy cả blocking và trong coroutine Swoole)
+tests/trace-viewer.sh    mở trace đã ghi bằng chính Trace Viewer của Playwright
+tests/swoole-server.sh   gửi request đồng thời tới examples/swoole-server.php
 tests/www/               trang HTML/PHP dùng cho test
-tools/                   gen-library.php, package-xml.php, test-matrix.sh
-Dockerfile.test          image test: image php chính thức + chrome-headless-shell + Swoole
+tools/                   gen-library.php, gen-stubs.php, gen-api-docs.php, package-xml.php, test-matrix.sh
+Dockerfile.test          image test: image php chính thức + chrome-headless-shell + ffmpeg + Swoole
 bench/                   benchmark latency và RAM so với Playwright (Node)
 examples/                ví dụ cơ bản và Swoole HTTP server
 ```
@@ -978,7 +1199,8 @@ examples/                ví dụ cơ bản và Swoole HTTP server
 Quy ước khi đóng góp:
 
 - Viết logic mới bằng PHP trong `src/NativePlaywright/` (cú pháp PHP 8.1). Chỉ thêm C khi cần syscall.
-- Chạy `make library` và commit `ext/library.h` cùng với thay đổi trong `src/` (CI kiểm tra hai bên có khớp nhau).
+- Chạy `make library` và `php tools/gen-api-docs.php`, rồi commit `ext/library.h`, `stubs/` và `docs/API.md` cùng với thay đổi trong `src/` (CI kiểm tra chúng có khớp nhau).
+- Method public chỉ dùng nội bộ giữa các class thì đánh dấu `@internal`; chúng sẽ bị ẩn khỏi tài liệu API.
 - Tính năng mới cần có kịch bản trong `tests/e2e.php`, và phải pass ở cả hai chế độ (blocking và Swoole).
 
 ### Phát hành

@@ -84,6 +84,7 @@ final class Page
 
     // ------------------------------------------------------------ plumbing
 
+    /** @internal raw CDP on this target; use newCDPSession() */
     public function send(string $method, array $params = [], ?float $timeout = null): array
     {
         return $this->t->call($method, $params, $this->sessionId, $timeout ?? $this->timeoutSeconds([]));
