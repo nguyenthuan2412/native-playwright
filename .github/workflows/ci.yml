@@ -102,8 +102,9 @@ jobs:
         run: |
           curl -fsSL -o pie.phar https://github.com/php/pie/releases/latest/download/pie.phar
           sudo install -m 755 pie.phar /usr/local/bin/pie
-          pie repository:add path "$PWD"
-          pie install 'nguyenthuan2412/native-playwright:*@dev'
+          # PIE writes to the system extension dir; CI has no tty for its sudo prompt, so run it as root
+          sudo pie repository:add --with-php-config="$(command -v php-config)" path "$PWD"
+          sudo pie install --with-php-config="$(command -v php-config)" 'nguyenthuan2412/native-playwright:*@dev'
 
       - name: Extension loads and works
         run: |
