@@ -269,6 +269,13 @@ final class Locator
      */
     private function retrying(string $api, array $options, \Closure $attempt, bool $action = false): mixed
     {
+        $page = $this->frame->page();
+        $method = substr($api, (int)strpos($api, '.') + 1);
+        return $page->traced('Frame', $method, ['selector' => $this->selector], $api, fn() => $this->retryLoop($api, $options, $attempt, $action));
+    }
+
+    private function retryLoop(string $api, array $options, \Closure $attempt, bool $action): mixed
+    {
         $timeout = $this->timeout($options);
         $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
         $page = $this->frame->page();
@@ -373,6 +380,11 @@ final class Locator
     /** options: button, clickCount, delay, force, modifiers, position, timeout, trial */
     public function click(array $options = []): void
     {
+        $this->page()->traced('Frame', 'click', ['selector' => $this->selector], 'locator.click', fn() => $this->doClick($options));
+    }
+
+    private function doClick(array $options = []): void
+    {
         $p = $this->prepare('locator.click', 'click', $options);
         if (!empty($options['trial'])) {
             return;
@@ -385,6 +397,11 @@ final class Locator
     }
 
     public function dblclick(array $options = []): void
+    {
+        $this->page()->traced('Frame', 'dblclick', ['selector' => $this->selector], 'locator.dblclick', fn() => $this->doDblclick($options));
+    }
+
+    private function doDblclick(array $options = []): void
     {
         $options['clickCount'] = 2;
         $p = $this->prepare('locator.dblclick', 'dblclick', $options);
@@ -400,6 +417,11 @@ final class Locator
 
     public function tap(array $options = []): void
     {
+        $this->page()->traced('Frame', 'tap', ['selector' => $this->selector], 'locator.tap', fn() => $this->doTap($options));
+    }
+
+    private function doTap(array $options = []): void
+    {
         $p = $this->prepare('locator.tap', 'tap', $options);
         if (!empty($options['trial'])) {
             return;
@@ -413,6 +435,11 @@ final class Locator
 
     public function hover(array $options = []): void
     {
+        $this->page()->traced('Frame', 'hover', ['selector' => $this->selector], 'locator.hover', fn() => $this->doHover($options));
+    }
+
+    private function doHover(array $options = []): void
+    {
         $p = $this->prepare('locator.hover', 'hover', $options);
         if (!empty($options['trial'])) {
             return;
@@ -425,6 +452,11 @@ final class Locator
 
     /** options: force, timeout */
     public function fill(string $value, array $options = []): void
+    {
+        $this->page()->traced('Frame', 'fill', ['selector' => $this->selector], 'locator.fill', fn() => $this->doFill($value, $options));
+    }
+
+    private function doFill(string $value, array $options = []): void
     {
         $force = (bool)($options['force'] ?? false);
         $mode = (string)$this->retrying('locator.fill', $options, static function (Frame $f, string $sel) use ($value, $force): array {
@@ -444,11 +476,21 @@ final class Locator
 
     public function clear(array $options = []): void
     {
+        $this->page()->traced('Frame', 'clear', ['selector' => $this->selector], 'locator.clear', fn() => $this->doClear($options));
+    }
+
+    private function doClear(array $options = []): void
+    {
         $this->fill('', $options);
     }
 
     /** Type character by character. options: delay (ms), timeout */
     public function pressSequentially(string $text, array $options = []): void
+    {
+        $this->page()->traced('Frame', 'pressSequentially', ['selector' => $this->selector], 'locator.pressSequentially', fn() => $this->doPressSequentially($text, $options));
+    }
+
+    private function doPressSequentially(string $text, array $options = []): void
     {
         $this->focus($options);
         $this->page()->keyboard->type($text, $options);
@@ -463,6 +505,11 @@ final class Locator
     /** options: delay, timeout */
     public function press(string $key, array $options = []): void
     {
+        $this->page()->traced('Frame', 'press', ['selector' => $this->selector], 'locator.press', fn() => $this->doPress($key, $options));
+    }
+
+    private function doPress(string $key, array $options = []): void
+    {
         $this->focus($options);
         $this->page()->keyboard->press($key, $options);
         $this->page()->afterAction();
@@ -470,25 +517,50 @@ final class Locator
 
     public function focus(array $options = []): void
     {
+        $this->page()->traced('Frame', 'focus', ['selector' => $this->selector], 'locator.focus', fn() => $this->doFocus($options));
+    }
+
+    private function doFocus(array $options = []): void
+    {
         $this->read('locator.focus', 'focus', null, $options);
     }
 
     public function blur(array $options = []): void
+    {
+        $this->page()->traced('Frame', 'blur', ['selector' => $this->selector], 'locator.blur', fn() => $this->doBlur($options));
+    }
+
+    private function doBlur(array $options = []): void
     {
         $this->read('locator.blur', 'blur', null, $options);
     }
 
     public function check(array $options = []): void
     {
+        $this->page()->traced('Frame', 'check', ['selector' => $this->selector], 'locator.check', fn() => $this->doCheck($options));
+    }
+
+    private function doCheck(array $options = []): void
+    {
         $this->setChecked(true, $options);
     }
 
     public function uncheck(array $options = []): void
     {
+        $this->page()->traced('Frame', 'uncheck', ['selector' => $this->selector], 'locator.uncheck', fn() => $this->doUncheck($options));
+    }
+
+    private function doUncheck(array $options = []): void
+    {
         $this->setChecked(false, $options);
     }
 
     public function setChecked(bool $checked, array $options = []): void
+    {
+        $this->page()->traced('Frame', 'setChecked', ['selector' => $this->selector], 'locator.setChecked', fn() => $this->doSetChecked($checked, $options));
+    }
+
+    private function doSetChecked(bool $checked, array $options = []): void
     {
         $api = $checked ? 'locator.check' : 'locator.uncheck';
         $state = $this->read($api, 'isChecked', null, $options);
@@ -511,6 +583,11 @@ final class Locator
      */
     public function selectOption(string|array $values, array $options = []): array
     {
+        return $this->page()->traced('Frame', 'selectOption', ['selector' => $this->selector], 'locator.selectOption', fn() => $this->doSelectOption($values, $options));
+    }
+
+    private function doSelectOption(string|array $values, array $options = []): array
+    {
         $list = is_string($values) ? [$values] : (array_is_list($values) ? $values : [$values]);
         $opts = [];
         foreach ($list as $v) {
@@ -527,11 +604,21 @@ final class Locator
 
     public function selectText(array $options = []): void
     {
+        $this->page()->traced('Frame', 'selectText', ['selector' => $this->selector], 'locator.selectText', fn() => $this->doSelectText($options));
+    }
+
+    private function doSelectText(array $options = []): void
+    {
         $this->read('locator.selectText', 'selectText', null, $options);
     }
 
     /** @param string|array $files path(s) or ['name'=>, 'mimeType'=>, 'buffer'=>] payload(s) */
     public function setInputFiles(string|array $files, array $options = []): void
+    {
+        $this->page()->traced('Frame', 'setInputFiles', ['selector' => $this->selector], 'locator.setInputFiles', fn() => $this->doSetInputFiles($files, $options));
+    }
+
+    private function doSetInputFiles(string|array $files, array $options = []): void
     {
         $paths = self::materializeFiles($files);
         $this->retrying('locator.setInputFiles', $options, static function (Frame $f, string $sel) use ($paths): array {
@@ -577,6 +664,11 @@ final class Locator
     /** options: sourcePosition, targetPosition, force, timeout, steps */
     public function dragTo(Locator $target, array $options = []): void
     {
+        $this->page()->traced('Frame', 'dragTo', ['selector' => $this->selector], 'locator.dragTo', fn() => $this->doDragTo($target, $options));
+    }
+
+    private function doDragTo(Locator $target, array $options = []): void
+    {
         $src = $this->prepare('locator.dragTo', 'hover', ['position' => $options['sourcePosition'] ?? null] + $options);
         $mouse = $this->page()->mouse;
         $mouse->move((float)$src['x'], (float)$src['y']);
@@ -589,16 +681,31 @@ final class Locator
 
     public function scrollIntoViewIfNeeded(array $options = []): void
     {
+        $this->page()->traced('Frame', 'scrollIntoViewIfNeeded', ['selector' => $this->selector], 'locator.scrollIntoViewIfNeeded', fn() => $this->doScrollIntoViewIfNeeded($options));
+    }
+
+    private function doScrollIntoViewIfNeeded(array $options = []): void
+    {
         $this->read('locator.scrollIntoViewIfNeeded', 'scrollIntoView', null, $options);
     }
 
     public function dispatchEvent(string $type, array $eventInit = [], array $options = []): void
+    {
+        $this->page()->traced('Frame', 'dispatchEvent', ['selector' => $this->selector], 'locator.dispatchEvent', fn() => $this->doDispatchEvent($type, $eventInit, $options));
+    }
+
+    private function doDispatchEvent(string $type, array $eventInit = [], array $options = []): void
     {
         $this->read('locator.dispatchEvent', 'dispatchEvent', ['type' => $type, 'init' => (object)$eventInit], $options);
     }
 
     /** Same options as Page::screenshot (except fullPage/clip). Returns image bytes. */
     public function screenshot(array $options = []): string
+    {
+        return $this->page()->traced('Frame', 'screenshot', ['selector' => $this->selector], 'locator.screenshot', fn() => $this->doScreenshot($options));
+    }
+
+    private function doScreenshot(array $options = []): string
     {
         $p = $this->prepare('locator.screenshot', 'screenshot', $options);
         $options['clip'] = $p['box'];

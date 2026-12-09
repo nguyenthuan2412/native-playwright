@@ -58,6 +58,9 @@ final class BrowserContext
             $calls[] = ['Browser.grantPermissions', $this->permissionParams((array)$o['permissions'], '')];
         }
         $this->t->callMany($calls, '', true);
+        if (isset($o['recordVideo'])) {
+            Video::ffmpeg(); // fail early with installation advice
+        }
         if (isset($o['recordHar'])) {
             $this->hars[] = new Har((array)$o['recordHar'], $this->baseURL());
         }
@@ -143,6 +146,25 @@ final class BrowserContext
 
     private ?APIRequestContext $request = null;
     private ?Clock $clock = null;
+    private ?Tracing $tracing = null;
+
+    /** Record a trace for Playwright's Trace Viewer. */
+    public function tracing(): Tracing
+    {
+        return $this->tracing ??= new Tracing($this);
+    }
+
+    /** @internal tracing, only when it is recording */
+    public function activeTracing(): ?Tracing
+    {
+        return $this->tracing !== null && $this->tracing->isRecording() ? $this->tracing : null;
+    }
+
+    /** @internal */
+    public function transportSleep(float $seconds): void
+    {
+        $this->t->sleep($seconds);
+    }
     /** @var list<Har> */
     private array $hars = [];
 

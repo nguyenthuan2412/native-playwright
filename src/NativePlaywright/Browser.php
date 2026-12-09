@@ -296,8 +296,17 @@ final class Browser
             return;
         }
         $this->pages[$tid] = $page;
+        $rv = $ctx->options()['recordVideo'] ?? null;
+        if (is_array($rv) && isset($rv['dir'])) {
+            try {
+                $page->startVideo($rv);
+            } catch (Exception $e) {
+                trigger_error('native_playwright: ' . $e->getMessage(), E_USER_WARNING);
+            }
+        }
         $opener = $this->pages[(string)($info['openerId'] ?? '')] ?? null;
         $page->setOpener($opener);
+        $ctx->activeTracing()?->pageAdded($page);
         $ctx->didCreatePage($page);
         if ($opener !== null) {
             $opener->emitPopup($page);

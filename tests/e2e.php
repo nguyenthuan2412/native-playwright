@@ -1050,6 +1050,140 @@ function suite(): void
         }
     });
 
+
+    check('tracing: trace.zip with actions, screenshots, snapshots, network, console', function () use ($browser) {
+        if (!class_exists('ZipArchive')) {
+            ok(true, 'zip extension missing: skipped');
+            return;
+        }
+        $file = sys_get_temp_dir() . '/np-trace-' . getmypid() . '.zip';
+        $c = $browser->newContext(['baseURL' => BASE]);
+        $c->tracing()->start(['screenshots' => true, 'snapshots' => true, 'title' => 'e2e trace']);
+        $p = $c->newPage();
+        $p->goto('/index.html');
+        $c->tracing()->group('form');
+        $p->getByLabel('Full name')->fill('Traced');
+        $p->getByRole('button', ['name' => 'Send'])->click();
+        $c->tracing()->groupEnd();
+        expect($p->getByLabel('Full name'))->toHaveValue('Traced');
+        $p->evaluate('() => console.log("from trace")');
+        try {
+            $p->locator('#does-not-exist')->click(['timeout' => 200]);
+        } catch (TimeoutError $e) {
+        }
+        $p->waitForTimeout(300);
+        $c->tracing()->stop(['path' => $file]);
+        $c->close();
+        $zip = new ZipArchive();
+        ok($zip->open($file) === true);
+        $events = array_map(fn($l) => json_decode($l, true), array_filter(explode("\n", $zip->getFromName('trace.trace'))));
+        eq($events[0]['type'], 'context-options');
+        eq($events[0]['title'], 'e2e trace');
+        $befores = array_values(array_filter($events, fn($e) => $e['type'] === 'before'));
+        $titles = array_column($befores, 'title');
+        foreach (['page.goto', 'form', 'locator.fill', 'locator.click', 'expect.toHaveValue', 'page.evaluate'] as $t) {
+            ok(in_array($t, $titles, true), "$t missing in " . json_encode($titles));
+        }
+        $afters = array_column(array_values(array_filter($events, fn($e) => $e['type'] === 'after')), null, 'callId');
+        foreach ($befores as $b) {
+            ok(isset($afters[$b['callId']]), 'every action finished');
+        }
+        $failed = array_values(array_filter($befores, fn($b) => ($b['params']['selector'] ?? '') === '#does-not-exist'))[0];
+        ok(str_contains($afters[$failed['callId']]['error']['message'] ?? '', 'Timeout'), 'failed action has an error');
+        $fill = array_values(array_filter($befores, fn($b) => $b['title'] === 'locator.fill'))[0];
+        $group = array_values(array_filter($befores, fn($b) => $b['title'] === 'form'))[0];
+        eq($fill['parentId'] ?? null, $group['callId']);
+        $frames = array_values(array_filter($events, fn($e) => $e['type'] === 'screencast-frame'));
+        ok(count($frames) > 0 && $zip->locateName('resources/' . $frames[0]['sha1']) !== false, 'screencast frames stored');
+        $snaps = array_values(array_filter($events, fn($e) => $e['type'] === 'frame-snapshot'));
+        ok(count($snaps) >= 2 && $snaps[0]['snapshot']['html'][0] === 'HTML', 'DOM snapshots');
+        ok(count(array_filter($events, fn($e) => $e['type'] === 'console' && $e['text'] === 'from trace')) === 1, 'console event');
+        $net = array_map(fn($l) => json_decode($l, true), array_filter(explode("\n", (string)$zip->getFromName('trace.network'))));
+        $idx = array_values(array_filter($net, fn($n) => $n['snapshot']['request']['url'] === BASE . '/index.html'))[0] ?? null;
+        ok($idx !== null && $zip->locateName('resources/' . $idx['snapshot']['response']['content']['_sha1']) !== false, 'network body stored');
+        $zip->close();
+    });
+
+
+    check('video recording (needs ffmpeg)', function () use ($browser) {
+        try {
+            NativePlaywright\Video::ffmpeg();
+        } catch (NativePlaywright\Exception $e) {
+            ok(true, 'no working ffmpeg: skipped');
+            echo "         (skipped: no working ffmpeg)\n";
+            return;
+        }
+        $dir = sys_get_temp_dir() . '/np-video-' . getmypid();
+        $c = $browser->newContext(['recordVideo' => ['dir' => $dir, 'size' => ['width' => 320, 'height' => 240]]]);
+        $p = $c->newPage();
+        $p->setContent('<div id=b style="width:50px;height:50px;background:red;position:relative"></div>'
+            . '<script>let x = 0; setInterval(() => { b.style.left = (x = (x + 5) % 250) + "px"; }, 30)</script>');
+        $p->waitForTimeout(1000);
+        $video = $p->video();
+        ok($video !== null && str_starts_with($video->path(), $dir));
+        try {
+            $video->saveAs("$dir/copy.webm");
+            throw new RuntimeException('saveAs before close should fail');
+        } catch (NativePlaywright\Exception $e) {
+            ok(str_contains($e->getMessage(), 'not yet closed'));
+        }
+        $p->close();
+        $data = (string)file_get_contents($video->path());
+        ok(strlen($data) > 1000 && str_starts_with($data, "\x1A\x45\xDF\xA3"), 'webm file, ' . strlen($data) . ' bytes');
+        $video->saveAs("$dir/copy.webm");
+        ok(filesize("$dir/copy.webm") === strlen($data));
+        $video->delete();
+        ok(!is_file($video->path()));
+        $c->close();
+    });
+
+    check('signals close launched browsers; tracesDir', function () {
+        if (!function_exists('pcntl_signal') || !getenv('EXT')) {
+            ok(true, 'pcntl or EXT missing: skipped');
+        } else {
+            $code = '$b = NativePlaywright\Playwright::chromium()->launch(); $d = glob(sys_get_temp_dir() . "/native-playwright-*");'
+                . ' echo $b->pid(), "\n"; fflush(STDOUT); sleep(30);';
+            $proc = proc_open([PHP_BINARY, '-d', 'extension=' . getenv('EXT'), '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            $chrome = (int)trim((string)fgets($pipes[1]));
+            ok($chrome > 0);
+            $profiles = array_filter(glob(sys_get_temp_dir() . '/native-playwright-*'), fn($d) => is_dir($d));
+            proc_terminate($proc, 15);
+            $deadline = microtime(true) + 10;
+            while (proc_get_status($proc)['running'] && microtime(true) < $deadline) {
+                usleep(50000);
+            }
+            ok(!proc_get_status($proc)['running'], 'php exited on SIGTERM');
+            proc_close($proc);
+            usleep(300000);
+            ok(!posix_kill($chrome, 0), 'chrome is gone');
+            $left = array_filter(glob(sys_get_temp_dir() . '/native-playwright-*'), fn($d) => is_dir($d));
+            ok(count($left) <= count($profiles) - 1, 'temporary profile removed');
+        }
+        if (!class_exists('ZipArchive')) {
+            return;
+        }
+        $spool = sys_get_temp_dir() . '/np-traces-' . getmypid();
+        $b = Playwright::chromium()->launch(['tracesDir' => $spool]);
+        try {
+            $c = $b->newContext();
+            $c->tracing()->start(['screenshots' => true]);
+            $p = $c->newPage();
+            $p->setContent('<h1>spooled</h1>');
+            $p->waitForTimeout(300);
+            $c->tracing()->stop(['path' => "$spool/t.zip"]);
+            $zip = new ZipArchive();
+            $zip->open("$spool/t.zip");
+            $names = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $names[] = $zip->getNameIndex($i);
+            }
+            ok(count(array_filter($names, fn($n) => str_starts_with($n, 'resources/'))) > 0, 'resources in zip');
+            ok(glob("$spool/resources-*") === [], 'spool cleaned up');
+        } finally {
+            $b->close();
+        }
+    });
+
     check('CDP session', function () use ($page) {
         $s = $page->newCDPSession();
         $r = $s->send('Runtime.evaluate', ['expression' => '6*7', 'returnByValue' => true]);

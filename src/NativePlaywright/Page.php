@@ -698,6 +698,21 @@ final class Page
                     $ws->onClose();
                 }
                 break;
+            case 'Page.screencastFrame':
+                $data = (string)base64_decode((string)$p['data']);
+                $ts = (float)($p['metadata']['timestamp'] ?? microtime(true));
+                foreach ($this->screencastConsumers as $fn) {
+                    $fn($data, $ts);
+                }
+                $self = $this;
+                $ack = (int)$p['sessionId'];
+                $this->t->async(static function () use ($self, $ack): void {
+                    try {
+                        $self->send('Page.screencastFrameAck', ['sessionId' => $ack]);
+                    } catch (Exception $e) {
+                    }
+                });
+                break;
             case 'Inspector.targetCrashed':
                 $this->emit('crash', $this);
                 break;
@@ -755,6 +770,7 @@ final class Page
         $loc = ['url' => (string)($frame0['url'] ?? ''), 'lineNumber' => (int)($frame0['lineNumber'] ?? 0), 'columnNumber' => (int)($frame0['columnNumber'] ?? 0)];
         $type = (string)$p['type'];
         $msg = new ConsoleMessage($this, $type === 'warning' ? 'warning' : $type, implode(' ', $texts), $values, $loc);
+        $this->context->activeTracing()?->onConsole($this, $msg);
         $this->consoleLog[] = $msg;
         if (count($this->consoleLog) > 200) {
             array_shift($this->consoleLog);
@@ -1027,13 +1043,31 @@ final class Page
     }
 
     /** $script: JS source, or ['path' => file] / ['content' => js] */
+    /** @internal run $fn as a trace action when the context is tracing */
+    public function traced(string $class, string $method, array $params, string $title, \Closure $fn): mixed
+    {
+        $tr = $this->context->activeTracing();
+        return $tr === null ? $fn() : $tr->action($this, $class, $method, $params, $title, $fn);
+    }
+
     private function recordHar(Request $req): void
     {
+        $self = $this;
+        $tr = $this->context->activeTracing();
+        if ($tr !== null) {
+            $tr->pending++;
+            $this->t->async(static function () use ($tr, $self, $req): void {
+                try {
+                    $tr->onRequestFinished($self, $req);
+                } finally {
+                    $tr->pending--;
+                }
+            });
+        }
         $hars = $this->context->harRecorders();
         if ($hars === []) {
             return;
         }
-        $self = $this;
         foreach ($hars as $h) {
             $h->pending++;
             // fetching the body is a CDP call: never block the event path (Swoole reader coroutine)
@@ -1104,6 +1138,62 @@ final class Page
         }
         $route = $this->wsRouted[$key] ?? null;
         $route?->dispatch($m);
+    }
+
+    /** @var array<int, \Closure> screencast frame consumers (video, tracing) */
+    private array $screencastConsumers = [];
+    private int $screencastSeq = 0;
+    private bool $screencasting = false;
+    private ?Video $video = null;
+
+    /** @internal frames as (jpeg bytes, timestamp seconds); opts: maxWidth, maxHeight, quality */
+    public function addScreencastConsumer(\Closure $fn, array $opts = []): int
+    {
+        $id = ++$this->screencastSeq;
+        $this->screencastConsumers[$id] = $fn;
+        if (!$this->screencasting && !$this->closed) {
+            $this->screencasting = true;
+            $vp = $this->viewport ?? ['width' => 800, 'height' => 600];
+            $this->send('Page.startScreencast', [
+                'format' => 'jpeg', 'quality' => (int)($opts['quality'] ?? 90), 'everyNthFrame' => 1,
+                'maxWidth' => (int)($opts['maxWidth'] ?? $vp['width']), 'maxHeight' => (int)($opts['maxHeight'] ?? $vp['height']),
+            ]);
+        }
+        return $id;
+    }
+
+    /** @internal */
+    public function removeScreencastConsumer(int $id): void
+    {
+        unset($this->screencastConsumers[$id]);
+        if ($this->screencastConsumers === [] && $this->screencasting) {
+            $this->screencasting = false;
+            if (!$this->closed) {
+                try {
+                    $this->send('Page.stopScreencast');
+                } catch (Exception $e) {
+                }
+            }
+        }
+    }
+
+    /** Video of this page when the context records video (recordVideo option), otherwise null. */
+    public function video(): ?Video
+    {
+        return $this->video;
+    }
+
+    /** @internal */
+    public function startVideo(array $opts): void
+    {
+        $size = isset($opts['size']) ? (array)$opts['size'] : null;
+        if ($size === null) {
+            $vp = $this->viewport ?? ['width' => 800, 'height' => 600];
+            $scale = min(1.0, 800 / max($vp['width'], $vp['height']));
+            $size = ['width' => (int)floor($vp['width'] * $scale), 'height' => (int)floor($vp['height'] * $scale)];
+        }
+        $path = rtrim((string)$opts['dir'], '/') . '/' . bin2hex(random_bytes(16)) . '.webm';
+        $this->video = new Video($this, $path, (int)$size['width'], (int)$size['height']);
     }
 
     private ?Coverage $coverage = null;
@@ -1232,6 +1322,8 @@ final class Page
             return;
         }
         $this->closed = true;
+        $this->screencasting = false;
+        $this->video?->finish();
         $this->t->off($this->sessionId, $this->listenerId);
         foreach ($this->frames as $f) {
             $f->detached = true;
@@ -1389,10 +1481,10 @@ final class Page
     public function reload(array $options = []): ?Response
     {
         $self = $this;
-        return $this->historyNavigate(static function () use ($self): bool {
+        return $this->traced('Frame', 'reload', [], 'page.reload', fn() => $this->historyNavigate(static function () use ($self): bool {
             $self->send('Page.reload');
             return true;
-        }, $options);
+        }, $options));
     }
 
     private function goHistory(int $delta, array $options): ?Response
@@ -1412,12 +1504,12 @@ final class Page
 
     public function goBack(array $options = []): ?Response
     {
-        return $this->goHistory(-1, $options);
+        return $this->traced('Page', 'goBack', [], 'page.goBack', fn() => $this->goHistory(-1, $options));
     }
 
     public function goForward(array $options = []): ?Response
     {
-        return $this->goHistory(1, $options);
+        return $this->traced('Page', 'goForward', [], 'page.goForward', fn() => $this->goHistory(1, $options));
     }
 
     public function waitForLoadState(string $state = 'load', array $options = []): void
@@ -1510,12 +1602,12 @@ final class Page
 
     public function setContent(string $html, array $options = []): void
     {
-        $this->mainFrame()->setContent($html, $options);
+        $this->traced('Frame', 'setContent', [], 'page.setContent', fn() => $this->mainFrame()->setContent($html, $options));
     }
 
     public function evaluate(string $js, mixed $arg = null): mixed
     {
-        return $this->mainFrame()->evaluate($js, $arg);
+        return $this->traced('Frame', 'evaluateExpression', ['expression' => $js], 'page.evaluate', fn() => $this->mainFrame()->evaluate($js, $arg));
     }
 
     public function waitForFunction(string $js, mixed $arg = null, array $options = []): mixed
@@ -1801,6 +1893,11 @@ final class Page
      * Returns image bytes.
      */
     public function screenshot(array $options = []): string
+    {
+        return $this->traced('Page', 'screenshot', array_intersect_key($options, array_flip(['type', 'fullPage', 'path'])), 'page.screenshot', fn() => $this->captureScreenshot($options));
+    }
+
+    private function captureScreenshot(array $options): string
     {
         $type = (string)($options['type'] ?? (isset($options['path']) && preg_match('/\.jpe?g$/i', (string)$options['path']) ? 'jpeg' : 'png'));
         $p = ['format' => $type, 'fromSurface' => true, 'captureBeyondViewport' => !empty($options['fullPage'])];

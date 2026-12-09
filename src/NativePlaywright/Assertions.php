@@ -24,6 +24,12 @@ abstract class Assertions
 
     abstract protected function subject(): string;
 
+    /** Page whose trace records this assertion (null: not traced). */
+    protected function tracePage(): ?Page
+    {
+        return null;
+    }
+
     /** Called between retries (sleeps through the browser transport when there is one). */
     protected function sleep(float $ms): void
     {
@@ -35,6 +41,17 @@ abstract class Assertions
      * $probe returns ['pass' => bool, 'received' => mixed].
      */
     protected function assertRetrying(string $matcher, mixed $expected, array $options, \Closure $probe): void
+    {
+        $page = $this->tracePage();
+        if ($page === null) {
+            $this->assertLoop($matcher, $expected, $options, $probe);
+            return;
+        }
+        $page->traced('Frame', 'expect', ['expression' => $matcher, 'isNot' => $this->isNot], 'expect.' . ($this->isNot ? 'not.' : '') . $matcher,
+            fn() => $this->assertLoop($matcher, $expected, $options, $probe));
+    }
+
+    private function assertLoop(string $matcher, mixed $expected, array $options, \Closure $probe): void
     {
         $timeout = (float)($options['timeout'] ?? Expect::$timeout);
         $deadline = microtime(true) + $timeout / 1000;

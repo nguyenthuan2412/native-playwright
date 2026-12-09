@@ -16,6 +16,11 @@ final class PageAssertions extends Assertions
         return 'page';
     }
 
+    protected function tracePage(): ?Page
+    {
+        return $this->page();
+    }
+
     protected function sleep(float $ms): void
     {
         $this->page()->waitForTimeout($ms);

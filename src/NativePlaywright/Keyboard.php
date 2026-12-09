@@ -179,6 +179,11 @@ final class Keyboard
     /** "Enter", "Shift+Tab", "ControlOrMeta+A" ... options: delay (ms) */
     public function press(string $keys, array $options = []): void
     {
+        $this->page->traced('Page', 'keyboardPress', ['key' => $keys], 'keyboard.press', fn() => $this->pressKeys($keys, $options));
+    }
+
+    private function pressKeys(string $keys, array $options): void
+    {
         $parts = $keys === '+' ? ['+'] : explode('+', $keys);
         if (str_ends_with($keys, '++')) {
             $parts = array_merge(explode('+', substr($keys, 0, -2)), ['+']);
@@ -198,6 +203,11 @@ final class Keyboard
 
     /** Type text key by key (keydown/keypress/keyup per char). options: delay (ms) */
     public function type(string $text, array $options = []): void
+    {
+        $this->page->traced('Page', 'keyboardType', ['text' => $text], 'keyboard.type', fn() => $this->typeText($text, $options));
+    }
+
+    private function typeText(string $text, array $options): void
     {
         $delay = (float)($options['delay'] ?? 0);
         $l = self::layout();

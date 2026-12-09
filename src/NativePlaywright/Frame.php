@@ -281,6 +281,11 @@ final class Frame
     /** options: waitUntil (load|domcontentloaded|networkidle|commit), timeout (ms), referer */
     public function goto(string $url, array $options = []): ?Response
     {
+        return $this->page->traced('Frame', 'goto', ['url' => $url], 'page.goto', fn() => $this->navigate($url, $options));
+    }
+
+    private function navigate(string $url, array $options): ?Response
+    {
         $timeout = $this->page->navigationTimeoutSeconds($options);
         $event = self::lifecycleName((string)($options['waitUntil'] ?? 'load'));
         $url = Util::resolveUrl($this->page->context()->baseURL(), $url);

@@ -21,7 +21,7 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
       `getProperties`, `asElement`, `dispose`, element actions and queries, `locator.elementHandle(s)`)
 - [x] `selectors.register()` custom selector engines; `selectors.setTestIdAttribute()`
 - [x] Launch `channel` (`chrome`, `chrome-beta`, `msedge`, …), `env`
-- [ ] `handleSIGINT/TERM/HUP`, `tracesDir` (with Milestone 6)
+- [x] `handleSIGINT/TERM/HUP`, `tracesDir`
 - [x] Page: `addLocatorHandler`/`removeLocatorHandler`, `consoleMessages()`, `pageErrors()`, `requests()`,
       `isClosed`, `opener`, `pause` (no-op), `requestGC` — `workers()` gets real data in Milestone 3
 - [x] Request/Response: `headersArray()`, `allHeaders()`, `serviceWorker()`, `existingResponse`,
@@ -57,9 +57,9 @@ Legend: [x] done and covered by e2e tests, [ ] to do.
 
 ## Milestone 6 — recording
 
-- [ ] Video: `recordVideo` context option, `Page::video()`, `Video` (`path`, `saveAs`, `delete`) — screencast + ffmpeg
-- [ ] Tracing: `Tracing` (`start`, `startChunk`, `stop`, `stopChunk`, `group`, `groupEnd`) producing a trace.zip
-      that opens in Playwright's Trace Viewer
+- [x] Video: `recordVideo` context option, `Page::video()`, `Video` (`path`, `saveAs`, `delete`) — screencast + ffmpeg
+- [x] Tracing: `Tracing` (`start`, `startChunk`, `stop`, `stopChunk`, `group`, `groupEnd`) producing a trace.zip
+      that opens in Playwright's Trace Viewer (verified in CI with the real viewer)
 
 ## Milestone 7 — 1.0.0
 

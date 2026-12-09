@@ -10,6 +10,7 @@ S3=$!
 sleep 0.5
 rc=0
 EXT=${EXT:-$PWD/ext/modules/native_playwright.so}
+export EXT
 php -d extension=$EXT tests/e2e.php || rc=1
 if php -m | grep -qi '^swoole$'; then
   php -d extension=$EXT tests/e2e.php swoole || rc=1

@@ -54,12 +54,29 @@ final class Har
     /** @internal called by Page when a request is done */
     public function record(Page $page, Request $req): void
     {
+        $entry = $this->buildEntry($page, $req);
+        if ($entry !== null) {
+            $this->entries[] = $entry;
+        }
+    }
+
+    /** @internal attachments collected in 'attach' mode: file => body */
+    public function takeAttachments(): array
+    {
+        $a = $this->attachments;
+        $this->attachments = [];
+        return $a;
+    }
+
+    /** @internal one HAR entry for a finished request (null when filtered out) */
+    public function buildEntry(Page $page, Request $req): ?array
+    {
         if (isset($this->options['_page']) && $this->options['_page'] !== spl_object_id($page)) {
-            return;
+            return null;
         }
         $filter = $this->options['urlFilter'] ?? null;
         if ($filter !== null && !Util::urlMatches($filter, $req->url(), $this->baseURL)) {
-            return;
+            return null;
         }
         $resp = $req->response();
         $minimal = ($this->options['mode'] ?? 'full') === 'minimal';
@@ -138,7 +155,7 @@ final class Har
                 $entry['serverIPAddress'] = $addr['ipAddress'];
             }
         }
-        $this->entries[] = $entry;
+        return $entry;
     }
 
     private static function isText(string $mime): bool

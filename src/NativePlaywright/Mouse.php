@@ -64,6 +64,11 @@ final class Mouse
     /** options: button, clickCount, delay (ms) */
     public function click(float $x, float $y, array $options = []): void
     {
+        $this->page->traced('Page', 'mouseClick', ['x' => $x, 'y' => $y], 'mouse.click', fn() => $this->clickAt($x, $y, $options));
+    }
+
+    private function clickAt(float $x, float $y, array $options): void
+    {
         $count = (int)($options['clickCount'] ?? 1);
         $delay = (float)($options['delay'] ?? 0);
         $b = (string)($options['button'] ?? 'left');

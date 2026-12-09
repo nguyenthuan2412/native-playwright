@@ -16,6 +16,11 @@ final class LocatorAssertions extends Assertions
         return 'locator(' . Expect::show($this->locator()->selector()) . ')';
     }
 
+    protected function tracePage(): ?Page
+    {
+        return $this->locator()->page();
+    }
+
     protected function sleep(float $ms): void
     {
         $this->locator()->page()->waitForTimeout($ms);

@@ -50,6 +50,9 @@ jobs:
           make -j"$(nproc)"
           php -d extension="$PWD/modules/native_playwright.so" --ri native_playwright
 
+      - name: Install ffmpeg (video recording tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Install chrome-headless-shell
         run: |
           npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/chs" > chs.txt
@@ -57,3 +60,7 @@ jobs:
 
       - name: End-to-end tests (blocking + Swoole)
         run: EXT="$PWD/ext/modules/native_playwright.so" tests/run.sh
+
+      - name: Trace Viewer compatibility (Playwright's own viewer opens our trace.zip)
+        if: matrix.php == '8.5' && matrix.ts == 'nts'
+        run: EXT="$PWD/ext/modules/native_playwright.so" tests/trace-viewer.sh

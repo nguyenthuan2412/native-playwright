@@ -48,6 +48,54 @@ final class BrowserType
         'SpareRendererForSitePerProcess',
     ];
 
+    /** @var list<\WeakReference> browsers launched by this process, closed on SIGINT/SIGTERM/SIGHUP */
+    private static array $launched = [];
+    /** @var array<int, bool> */
+    private static array $signals = [];
+
+    /**
+     * Playwright's handleSIGINT/handleSIGTERM/handleSIGHUP (default true): on the signal, close launched browsers
+     * (removing their temporary profiles), then let the signal terminate the process as usual.
+     * CLI only, needs ext-pcntl; never installed inside Swoole coroutines or over a handler you set yourself.
+     */
+    private static function installSignalHandlers(Browser $browser, array $options): void
+    {
+        self::$launched[] = \WeakReference::create($browser);
+        if (PHP_SAPI !== 'cli' || !function_exists('pcntl_signal') || Util::inCoroutine()) {
+            return;
+        }
+        $wanted = [];
+        if ($options['handleSIGINT'] ?? true) {
+            $wanted[] = \SIGINT;
+        }
+        if ($options['handleSIGTERM'] ?? true) {
+            $wanted[] = \SIGTERM;
+        }
+        if ($options['handleSIGHUP'] ?? true) {
+            $wanted[] = \SIGHUP;
+        }
+        foreach ($wanted as $sig) {
+            if (isset(self::$signals[$sig]) || pcntl_signal_get_handler($sig) !== \SIG_DFL) {
+                continue;
+            }
+            self::$signals[$sig] = true;
+            pcntl_async_signals(true);
+            pcntl_signal($sig, static function (int $signo): void {
+                foreach (self::$launched as $ref) {
+                    $b = $ref->get();
+                    if ($b !== null) {
+                        try {
+                            $b->close();
+                        } catch (\Throwable $e) {
+                        }
+                    }
+                }
+                pcntl_signal($signo, \SIG_DFL);
+                function_exists('posix_kill') ? posix_kill(getmypid(), $signo) : exit(128 + $signo);
+            });
+        }
+    }
+
     public function name(): string
     {
         return 'chromium';
@@ -127,7 +175,8 @@ final class BrowserType
 
     /**
      * options: executablePath, channel (chrome|msedge|...), env (array, replaces the environment), args, ignoreDefaultArgs (bool|list), headless, timeout (ms), downloadsPath,
-     *          proxy (['server','bypass']), chromiumSandbox, slowMo (ms), siteIsolation, swoole (bool, default auto)
+     *          proxy (['server','bypass']), chromiumSandbox, slowMo (ms), siteIsolation, swoole (bool, default auto),
+     *          handleSIGINT/handleSIGTERM/handleSIGHUP (default true), tracesDir (spool trace resources to disk)
      */
     public function launch(array $options = []): Browser
     {
@@ -177,6 +226,7 @@ final class BrowserType
         $browser = new Browser($t, $conn, $options);
         try {
             $browser->initialize((float)($options['timeout'] ?? 30000) / 1000);
+            self::installSignalHandlers($browser, $options);
         } catch (\Throwable $e) {
             $t->close();
             throw new Exception('browserType.launch: ' . $e->getMessage(), 0, $e);
