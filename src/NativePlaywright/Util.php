@@ -168,7 +168,7 @@ final class Util
             return;
         }
         if (self::inCoroutine()) {
-            \Swoole\Coroutine::sleep($seconds);
+            \Swoole\Coroutine::sleep(max(0.001, $seconds)); // 1 ms timer resolution
         } else {
             usleep((int)($seconds * 1e6));
         }

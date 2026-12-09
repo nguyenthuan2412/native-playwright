@@ -73,13 +73,20 @@ final class Mouse
         $delay = (float)($options['delay'] ?? 0);
         $b = (string)($options['button'] ?? 'left');
         if ($delay <= 0) {
-            // pipeline move + press/release pairs like Playwright: one round trip for the whole click
-            $this->x = $x;
-            $this->y = $y;
-            $calls = [['Input.dispatchMouseEvent', [
-                'type' => 'mouseMoved', 'x' => $x, 'y' => $y, 'button' => $this->button,
-                'buttons' => $this->buttons, 'modifiers' => $this->keyboard->modifiers(),
-            ]]];
+            // pipeline move + press/release pairs like Playwright: one round trip for the whole click.
+            // With out-of-process iframes Chromium routes input through an async hit test, and a press sent
+            // before the move was routed was measured to be lost (~4% of clicks): wait for the move there.
+            $calls = [];
+            if ($this->page->hasOutOfProcessFrames()) {
+                $this->move($x, $y);
+            } else {
+                $this->x = $x;
+                $this->y = $y;
+                $calls[] = ['Input.dispatchMouseEvent', [
+                    'type' => 'mouseMoved', 'x' => $x, 'y' => $y, 'button' => $this->button,
+                    'buttons' => $this->buttons, 'modifiers' => $this->keyboard->modifiers(),
+                ]];
+            }
             for ($i = 1; $i <= $count; $i++) {
                 foreach (['mousePressed', 'mouseReleased'] as $type) {
                     $calls[] = ['Input.dispatchMouseEvent', [

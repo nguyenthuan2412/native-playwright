@@ -1117,6 +1117,12 @@ final class Page
         return $tr === null ? $fn() : $tr->action($this, $class, $method, $params, $title, $fn);
     }
 
+    /** @internal true while the page has out-of-process iframes (their input is routed by an async hit test) */
+    public function hasOutOfProcessFrames(): bool
+    {
+        return $this->childSessions !== [];
+    }
+
     /** @internal requests that have a response but whose body is still loading */
     public function inflightResponses(): int
     {

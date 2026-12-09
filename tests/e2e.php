@@ -857,6 +857,12 @@ function suite(): void
         $frame = $p->frame(['url' => '/oopif\.test:8002/']);
         ok($frame !== null, 'frame() finds the OOPIF');
         eq($frame->evaluate('location.host'), 'oopif.test:8002');
+        // every click must reach the out-of-process frame (input there is routed by an async hit test)
+        $frame->evaluate('() => { window.clicks = 0; document.querySelector("button").addEventListener("click", () => clicks++); }');
+        for ($i = 0; $i < 15; $i++) {
+            $fl->getByRole('button')->click();
+        }
+        eq($frame->evaluate('clicks'), 15, 'clicks delivered to the OOPIF');
         eq($frame->evaluate('async () => (await fetch("/oopif-api.json")).json()'), ['mocked' => 'yes']);
         ok($fl->getByRole('button')->boundingBox()['y'] > 0);
         } finally {

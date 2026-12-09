@@ -66,7 +66,7 @@ final class SwooleTransport extends Transport
     public function sleep(float $seconds): void
     {
         if ($seconds > 0) {
-            Coroutine::sleep($seconds);
+            Coroutine::sleep(max(0.001, $seconds)); // Swoole's timer resolution is 1 ms (smaller values warn)
         }
     }
 

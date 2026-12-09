@@ -2839,6 +2839,9 @@ namespace NativePlaywright {
         /** @internal run $fn as a trace action when the context is tracing */
         public function traced(string $class, string $method, array $params, string $title, \Closure $fn): mixed {}
 
+        /** @internal true while the page has out-of-process iframes (their input is routed by an async hit test) */
+        public function hasOutOfProcessFrames(): bool {}
+
         /** @internal requests that have a response but whose body is still loading */
         public function inflightResponses(): int {}
 
