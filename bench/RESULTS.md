@@ -1,6 +1,6 @@
 # Benchmark results
 
-Native Playwright 1.0 (`c-extension` after 1.0.0) vs Playwright 1.65.2 for Node, same `chrome-headless-shell` 158 binary.
+Native Playwright 1.0.1 vs Playwright 1.65.2 for Node, same `chrome-headless-shell` 158 binary.
 GitHub Codespace: 2 vCPU AMD EPYC 7763, Linux x86_64, PHP 8.4 NTS (no Xdebug), Node 22.
 Each scenario is run 3 rounds; the table shows the median time per operation. Reproduce with:
 
