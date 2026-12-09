@@ -1,5 +1,11 @@
 # Native Playwright
 
+[![CI](https://github.com/nguyenthuan2412/native-playwright/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nguyenthuan2412/native-playwright/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nguyenthuan2412/native-playwright)](https://github.com/nguyenthuan2412/native-playwright/releases)
+[![Packagist](https://img.shields.io/packagist/v/nguyenthuan2412/native-playwright)](https://packagist.org/packages/nguyenthuan2412/native-playwright)
+![PHP](https://img.shields.io/badge/php-8.1%20%E2%80%93%208.6-777bb4)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 [English](README.md) | **Tiếng Việt**
 
 **Tự động hoá trình duyệt cho PHP với API của Playwright: không cần Node.js, chạy được trong Swoole coroutine.**
@@ -75,7 +81,6 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
 [PIE](https://github.com/php/pie) là công cụ cài extension chính thức của PHP. Nó build extension đúng với phiên bản PHP đang dùng và tự bật trong `php.ini`:
 
 ```bash
-
 pie install nguyenthuan2412/native-playwright
 ```
 
@@ -232,17 +237,19 @@ Native Playwright chọn trình duyệt theo thứ tự:
 ```php
 <?php
 use NativePlaywright\Playwright;
+use function NativePlaywright\expect;
 
 $browser = Playwright::chromium()->launch();
 $page = $browser->newPage();
 
-$page->goto('https://example.com');
-echo $page->title(), PHP_EOL;
+$page->goto('https://playwright.dev');
+expect($page)->toHaveTitle('/Playwright/');
 
-$page->getByRole('link', ['name' => 'More information'])->click();
-$page->waitForLoadState();
+$page->getByRole('link', ['name' => 'Get started'])->click();
+expect($page->getByRole('heading', ['name' => 'Installation']))->toBeVisible();
 
-$page->screenshot(['path' => 'example.png', 'fullPage' => true]);
+echo $page->title(), PHP_EOL;   // Installation | Playwright
+$page->screenshot(['path' => 'installation.png', 'fullPage' => true]);
 $browser->close();
 ```
 
