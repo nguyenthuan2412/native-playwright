@@ -4,7 +4,7 @@
 extern zend_module_entry native_playwright_module_entry;
 #define phpext_native_playwright_ptr &native_playwright_module_entry
 
-#define PHP_NATIVE_PLAYWRIGHT_VERSION "0.2.0"
+#define PHP_NATIVE_PLAYWRIGHT_VERSION "1.0.0"
 
 ZEND_BEGIN_MODULE_GLOBALS(native_playwright)
     bool enable_library;

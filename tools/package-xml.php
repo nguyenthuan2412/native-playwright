@@ -24,6 +24,7 @@ foreach ($files as $rel) {
     $contents .= "   <file name=\"{$x($rel)}\" role=\"$role\"/>\n";
 }
 $date = gmdate('Y-m-d');
+$stability = preg_match("/^(0\\.|.*-(alpha|beta|rc|dev))/i", $version) ? "beta" : "stable";
 $xml = <<<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <package packagerversion="1.10.13" version="2.0" xmlns="http://pear.php.net/dtd/package-2.0" xmlns:tasks="http://pear.php.net/dtd/tasks-1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://pear.php.net/dtd/tasks-1.0 http://pear.php.net/dtd/tasks-1.0.xsd http://pear.php.net/dtd/package-2.0 http://pear.php.net/dtd/package-2.0.xsd">
@@ -43,8 +44,8 @@ $xml = <<<XML
   <api>$version</api>
  </version>
  <stability>
-  <release>beta</release>
-  <api>beta</api>
+  <release>$stability</release>
+  <api>$stability</api>
  </stability>
  <license uri="https://www.apache.org/licenses/LICENSE-2.0">Apache-2.0</license>
  <notes>See https://github.com/{$x($lead['user'])}/native-playwright/releases</notes>

@@ -86,8 +86,8 @@ Then install Chrome: see [Installing Chrome](#installing-chrome).
 Each [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) ships a PECL package:
 
 ```bash
-curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v0.1.0/native_playwright-0.1.0.tgz
-pecl install ./native_playwright-0.1.0.tgz
+curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.0/native_playwright-1.0.0.tgz
+pecl install ./native_playwright-1.0.0.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
 ```
 
@@ -120,7 +120,7 @@ The extension depends only on PHP itself (the `json` and `spl` extensions, which
 
 ### IDE autocompletion
 
-The API is embedded in the extension, so IDEs need stubs to see it. Copy [stubs/native_playwright.php](stubs/native_playwright.php) anywhere in your project (it is never loaded at runtime), or point your tools at it:
+The API is embedded in the extension, so IDEs need stubs to see it. Copy [stubs/native_playwright.php](stubs/native_playwright.php) (also attached to every [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases)) anywhere in your project (it is never loaded at runtime), or point your tools at it:
 
 - **PhpStorm / Intelephense (VS Code)**: keep the file inside the project; both index it automatically.
 - **PHPStan**: `parameters: { stubFiles: [stubs/native_playwright.php] }`
@@ -1074,7 +1074,7 @@ Every call is synchronous; there is no `await`. Under Swoole, waiting only suspe
 
 Measured on x86_64 Linux (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) with the scripts in `bench/`. All three use the same Chromium binary; latency is 3 rounds of 1000 calls.
 
-| Metric | Native Playwright 0.2.0 | Playwright (Node) |
+| Metric | Native Playwright 1.0 | Playwright (Node) |
 |---|---|---|
 | Driver process | none | 1 Node process |
 | Driver PSS | **~21 MB** (whole PHP process) | ~116 MB |
@@ -1206,5 +1206,5 @@ Contribution guidelines:
 ### Releasing
 
 1. Bump `PHP_NATIVE_PLAYWRIGHT_VERSION` in `ext/php_native_playwright.h`, then run `make package`.
-2. Commit, then tag: `git tag v0.2.0 && git push --tags`.
+2. Commit, then tag: `git tag v1.0.0 && git push --tags`.
 3. The release workflow builds `native_playwright-<version>.tgz` (PECL) and attaches it to the GitHub release. Packagist picks up the tag for PIE.

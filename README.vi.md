@@ -86,8 +86,8 @@ Sau đó cài Chrome: xem [Cài Chrome](#cài-chrome).
 Mỗi [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases) đều kèm một gói PECL:
 
 ```bash
-curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v0.1.0/native_playwright-0.1.0.tgz
-pecl install ./native_playwright-0.1.0.tgz
+curl -fsSLO https://github.com/nguyenthuan2412/native-playwright/releases/download/v1.0.0/native_playwright-1.0.0.tgz
+pecl install ./native_playwright-1.0.0.tgz
 echo "extension=native_playwright" > "$(php-config --ini-dir)/native_playwright.ini"
 ```
 
@@ -120,7 +120,7 @@ Extension chỉ phụ thuộc vào chính PHP (hai extension `json` và `spl`, l
 
 ### Gợi ý code trong IDE
 
-API nằm bên trong extension nên IDE cần file stub mới thấy được. Chép [stubs/native_playwright.php](stubs/native_playwright.php) vào đâu đó trong project (file này không bao giờ được nạp khi chạy), hoặc khai báo cho công cụ của bạn:
+API nằm bên trong extension nên IDE cần file stub mới thấy được. Chép [stubs/native_playwright.php](stubs/native_playwright.php) (cũng được đính kèm trong mỗi [GitHub release](https://github.com/nguyenthuan2412/native-playwright/releases)) vào đâu đó trong project (file này không bao giờ được nạp khi chạy), hoặc khai báo cho công cụ của bạn:
 
 - **PhpStorm / Intelephense (VS Code)**: để file trong project; cả hai tự index.
 - **PHPStan**: `parameters: { stubFiles: [stubs/native_playwright.php] }`
@@ -1074,7 +1074,7 @@ Mọi lời gọi đều đồng bộ, không có `await`. Trong Swoole, việc 
 
 Đo trên Linux x86_64 (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) bằng các script trong `bench/`. Cả ba dùng chung một binary Chromium; latency đo 3 vòng, mỗi vòng 1000 lệnh.
 
-| Chỉ số | Native Playwright 0.2.0 | Playwright (Node) |
+| Chỉ số | Native Playwright 1.0 | Playwright (Node) |
 |---|---|---|
 | Process driver | không có | 1 process Node |
 | PSS của driver | **~21 MB** (toàn bộ process PHP) | ~116 MB |
@@ -1206,5 +1206,5 @@ Quy ước khi đóng góp:
 ### Phát hành
 
 1. Tăng `PHP_NATIVE_PLAYWRIGHT_VERSION` trong `ext/php_native_playwright.h`, rồi chạy `make package`.
-2. Commit rồi gắn tag: `git tag v0.2.0 && git push --tags`.
+2. Commit rồi gắn tag: `git tag v1.0.0 && git push --tags`.
 3. Workflow release sẽ build `native_playwright-<version>.tgz` (gói PECL) và đính kèm vào GitHub release. Packagist nhận tag mới để phục vụ PIE.
