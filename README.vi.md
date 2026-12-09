@@ -8,7 +8,7 @@ Native Playwright là một PHP extension native. Phần quản lý process trì
 
 - **Đầy đủ API Playwright cho Chromium**: `Locator`, `getByRole`, auto-wait, `route`, assertion `expect()`, test API, tracing cho Trace Viewer, video, HAR, `clock`, chặn WebSocket… giống Playwright, nên dễ chuyển code sang.
 - **Không Node.js**: không có process driver, chỉ còn PHP và Chromium.
-- **Nhẹ**: driver chiếm khoảng 19 MB, so với ~145 MB của Playwright Node. Tổng RAM ít hơn khoảng 34%.
+- **Nhẹ và nhanh**: driver chiếm khoảng 21 MB, so với ~120 MB của Playwright Node; tổng RAM ít hơn khoảng 33%, phần lớn lệnh nhanh hơn 2–4 lần (xem [bench/RESULTS.md](bench/RESULTS.md)).
 - **Hỗ trợ Swoole**: tự nhận biết coroutine, cho phép nhiều page chạy song song trên một worker mà không chặn event loop.
 - **Yêu cầu**: PHP 8.1 – 8.6, NTS hoặc ZTS, Linux hoặc macOS. Không cần thư viện nào khác.
 
@@ -1072,26 +1072,31 @@ Mọi lời gọi đều đồng bộ, không có `await`. Trong Swoole, việc 
 
 ## 7. Hiệu năng
 
-Đo trên Linux x86_64 (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) bằng các script trong `bench/`. Cả ba dùng chung một binary Chromium; latency đo 3 vòng, mỗi vòng 1000 lệnh.
+Đo trên Linux x86_64 (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158), so với Playwright 1.65 cho Node, dùng chung một binary Chromium. Bảng đầy đủ theo từng tính năng (61 kịch bản: điều hướng, locator, mọi thao tác, assertion, network, chụp màn hình, tracing, HAR, clock…) nằm ở [bench/RESULTS.md](bench/RESULTS.md); Native Playwright nhanh hơn hoặc bằng ở 54 kịch bản.
 
 | Chỉ số | Native Playwright 1.0 | Playwright (Node) |
 |---|---|---|
 | Process driver | không có | 1 process Node |
-| PSS của driver | **~21 MB** (toàn bộ process PHP) | ~116 MB |
-| PSS của Chromium, 5 page / 5 context | ~230 MB | ~255 MB |
-| **Tổng RAM** | **~251 MB** | ~371 MB |
-| `evaluate('1+1')` mỗi lệnh | **0.26–0.34 ms** | 0.72–0.82 ms |
-| `goto` (trang nhỏ) | 8.3–9.3 ms | 11.5–16.6 ms |
-| Gửi request 1 MB | ~22 ms | 35–52 ms |
+| PSS của driver | **~21 MB** (toàn bộ process PHP) | ~116–122 MB |
+| PSS của Chromium, 5 page / 5 context | **~206 MB** | ~220 MB |
+| **Tổng RAM** | **~227 MB** | ~338 MB |
+| `evaluate('1+1')` | **0.27 ms** | 0.61 ms |
+| Đọc qua locator (`textContent`, `count`, `isVisible`…) | **~0.30 ms** | ~0.85 ms |
+| `expect(...)->toHaveText()` (đạt) | **0.35 ms** | 1.13 ms |
+| `fill` / `press` / `selectOption` | **1.4 / 1.2 / 0.7 ms** | 3.8 / 3.8 / 3.2 ms |
+| `click`, `check`, `hover` | 33 / 33 / 50 ms (phụ thuộc frame, bằng Node) | 33 / 33 / 50 ms |
+| `goto` (trang local) | **10.3 ms** | 13.2 ms |
+| `APIRequestContext.get` | **0.23 ms** | 0.98 ms |
+| Chụp PNG (viewport) | 50 ms | **33 ms** |
 
-Bản 0.1.0 (phần PHP được TypePHP biên dịch trước) đo ra kết quả tương đương trong sai số, nên việc nhúng PHP chạy thông dịch không làm chậm đi đáng kể: phần JSON và I/O vốn đã chạy trong C. Thời gian render và chạy JavaScript vẫn do Chromium quyết định.
+Chỗ Native Playwright chậm hơn: chụp PNG (thêm một frame), `evalOnSelectorAll` (phần tử phải chuyển từ isolated world sang trang qua thêm round trip: 2.5 so với 1.4 ms) và bước đóng context khi `recordHar`.
 
 **Vì sao nhẹ hơn:**
 
 - Không có process Node trung gian, dữ liệu chỉ serialize một lần.
 - Dùng pipe thay cho WebSocket: không mở port, không handshake, không mask frame.
 - Ưu tiên `chrome-headless-shell`. Chromium bản đầy đủ tốn ~856 MB cho 5 page, headless-shell chỉ ~257 MB.
-- Cờ mặc định tiết kiệm RAM: `--in-process-gpu`, `--no-startup-window`, tắt site isolation, tắt các dịch vụ chạy nền.
+- Cờ mặc định tiết kiệm RAM: `--in-process-gpu`, `--no-startup-window`, tắt site isolation, tắt các dịch vụ chạy nền; giữ zygote của Chrome để các renderer dùng chung bộ nhớ.
 - Khởi tạo page bằng pipeline (khoảng 10 lệnh, 1 round trip). Một cú click cũng chỉ 1 round trip.
 - Event không ai nghe bị bỏ ngay, request đã xong được giải phóng.
 
@@ -1192,7 +1197,7 @@ tests/swoole-server.sh   gửi request đồng thời tới examples/swoole-serv
 tests/www/               trang HTML/PHP dùng cho test
 tools/                   gen-library.php, gen-stubs.php, gen-api-docs.php, package-xml.php, test-matrix.sh
 Dockerfile.test          image test: image php chính thức + chrome-headless-shell + ffmpeg + Swoole
-bench/                   benchmark latency và RAM so với Playwright (Node)
+bench/                   benchmark so với Playwright (Node): suite.php/.mjs + run-suite.sh, RESULTS.md
 examples/                ví dụ cơ bản và Swoole HTTP server
 ```
 

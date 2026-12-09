@@ -8,7 +8,7 @@ Native Playwright is a native PHP extension. The browser process and the pipe ar
 
 - **The full Playwright API for Chromium**: `Locator`, `getByRole`, auto-waiting, `route`, `expect()` assertions, API testing, tracing for the Trace Viewer, video, HAR, `clock`, WebSocket routing… mirror Playwright, so existing code ports easily.
 - **No Node.js**: no driver process, just PHP and Chromium.
-- **Lightweight**: the driver uses about 19 MB, compared with about 145 MB for Playwright on Node. Total RAM is about 34% lower.
+- **Lightweight and fast**: the driver uses about 21 MB, compared with about 120 MB for Playwright on Node; total RAM is about 33% lower, and most calls are 2–4× faster (see [bench/RESULTS.md](bench/RESULTS.md)).
 - **Swoole support**: coroutines are detected automatically, so many pages can run concurrently on one worker without blocking the event loop.
 - **Requirements**: PHP 8.1 – 8.6, NTS or ZTS, Linux or macOS. No other libraries.
 
@@ -1072,26 +1072,31 @@ Every call is synchronous; there is no `await`. Under Swoole, waiting only suspe
 
 ## 7. Performance
 
-Measured on x86_64 Linux (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) with the scripts in `bench/`. All three use the same Chromium binary; latency is 3 rounds of 1000 calls.
+Measured on x86_64 Linux (GitHub Codespace, 2 vCPU, PHP 8.4, chrome-headless-shell 158) against Playwright 1.65 for Node, same Chromium binary. The full feature-by-feature table (61 scenarios: navigation, locators, every action, assertions, network, screenshots, tracing, HAR, clock…) is in [bench/RESULTS.md](bench/RESULTS.md); Native Playwright is faster or equal in 54 of them.
 
 | Metric | Native Playwright 1.0 | Playwright (Node) |
 |---|---|---|
 | Driver process | none | 1 Node process |
-| Driver PSS | **~21 MB** (whole PHP process) | ~116 MB |
-| Chromium PSS, 5 pages / 5 contexts | ~230 MB | ~255 MB |
-| **Total RAM** | **~251 MB** | ~371 MB |
-| `evaluate('1+1')` per call | **0.26–0.34 ms** | 0.72–0.82 ms |
-| `goto` (small page) | 8.3–9.3 ms | 11.5–16.6 ms |
-| 1 MB request payload | ~22 ms | 35–52 ms |
+| Driver PSS | **~21 MB** (whole PHP process) | ~116–122 MB |
+| Chromium PSS, 5 pages / 5 contexts | **~206 MB** | ~220 MB |
+| **Total RAM** | **~227 MB** | ~338 MB |
+| `evaluate('1+1')` | **0.27 ms** | 0.61 ms |
+| Locator reads (`textContent`, `count`, `isVisible`…) | **~0.30 ms** | ~0.85 ms |
+| `expect(...)->toHaveText()` (passing) | **0.35 ms** | 1.13 ms |
+| `fill` / `press` / `selectOption` | **1.4 / 1.2 / 0.7 ms** | 3.8 / 3.8 / 3.2 ms |
+| `click`, `check`, `hover` | 33 / 33 / 50 ms (frame-bound, same as Node) | 33 / 33 / 50 ms |
+| `goto` (local page) | **10.3 ms** | 13.2 ms |
+| `APIRequestContext.get` | **0.23 ms** | 0.98 ms |
+| PNG screenshot (viewport) | 50 ms | **33 ms** |
 
-Version 0.1.0 (PHP part compiled ahead of time with TypePHP) measured the same within noise, so embedding interpreted PHP costs nothing measurable: the JSON and I/O work already happens in C. Rendering and JavaScript execution time are still determined by Chromium.
+Where Native Playwright is slower: PNG screenshots (one extra frame), `evalOnSelectorAll` (elements cross from the isolated world to the page in extra round trips: 2.5 vs 1.4 ms) and `recordHar` context teardown.
 
 **Why it is lighter:**
 
 - No intermediate Node process; data is serialized once.
 - A pipe instead of a WebSocket: no port, no handshake, no frame masking.
 - `chrome-headless-shell` is preferred. Full Chromium used ~856 MB for 5 pages; headless-shell used ~257 MB.
-- Memory-saving default flags: `--in-process-gpu`, `--no-startup-window`, site isolation off, background services disabled.
+- Memory-saving default flags: `--in-process-gpu`, `--no-startup-window`, site isolation off, background services disabled; Chrome's zygote is kept so renderers share memory.
 - Page setup is pipelined (about 10 commands in one round trip). A click is also a single round trip.
 - Events with no listener are dropped immediately, and finished requests are released.
 
@@ -1192,7 +1197,7 @@ tests/swoole-server.sh   concurrent requests against examples/swoole-server.php
 tests/www/               HTML/PHP fixtures used by the tests
 tools/                   gen-library.php, gen-stubs.php, gen-api-docs.php, package-xml.php, test-matrix.sh
 Dockerfile.test          test image: official php image + chrome-headless-shell + ffmpeg + Swoole
-bench/                   latency and RAM benchmarks against Playwright (Node)
+bench/                   benchmarks vs Playwright (Node): suite.php/.mjs + run-suite.sh, RESULTS.md
 examples/                basic example and a Swoole HTTP server
 ```
 
